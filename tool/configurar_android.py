@@ -41,6 +41,12 @@ if "android.intent.action.SEND" not in xml:
 
 manifest.write_text(xml, encoding="utf-8")
 
+# receive_sharing_intent exige compilar contra Android SDK 37.
+gradle = app / "build.gradle.kts"
+kts = gradle.read_text(encoding="utf-8")
+kts = re.sub(r"compileSdk = [^\n]+", "compileSdk = 37", kts, count=1)
+gradle.write_text(kts, encoding="utf-8")
+
 (app / "proguard-rules.pro").write_text(
     "-keep class com.brother.** { *; }\n"
     "-keep class com.rouninlabs.** { *; }\n"
