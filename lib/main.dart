@@ -145,6 +145,8 @@ class _PantallaImpresionState extends State<PantallaImpresion> {
       ..printMode = PrintMode.FIT_TO_PAGE
       ..isAutoCut = false
       ..numberOfCopies = 1
+      // Densidad máxima (rango -5 a +5) mientras probamos impresiones claras.
+      ..rjDensity = 5
       // Rollo continuo de 102 mm (4").
       ..binCustomPaper =
           es4230 ? BinPaper_RJ4230.RD_W4in : BinPaper_RJ4030.RD_W4in;
