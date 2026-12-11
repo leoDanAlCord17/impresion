@@ -1,0 +1,25 @@
+name: impresion_ctc
+description: "Imprimir albaranes desde el móvil en impresoras Brother RJ-4030 y RJ-4230B por Bluetooth."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Envoltorio del SDK oficial de Brother (Brother Print SDK 4.6.1).
+  # Se usa la 2.x a propósito: la 3.x cambió el SDK oficial por una
+  # reimplementación propia del protocolo.
+  another_brother: 2.2.4
+  receive_sharing_intent: ^1.8.1
+  file_picker: ^8.1.2
+  permission_handler: ^11.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

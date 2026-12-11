@@ -1,0 +1,51 @@
+"""Ajusta el proyecto Android generado por `flutter create`.
+
+- Nombre visible de la app.
+- Permisos de Bluetooth.
+- Aparecer en el menú "Compartir" de Android para PDF e imágenes.
+- Reglas de R8 para no eliminar el SDK de Brother en la versión release.
+"""
+import pathlib
+import re
+
+app = pathlib.Path("android/app")
+manifest = app / "src/main/AndroidManifest.xml"
+xml = manifest.read_text(encoding="utf-8")
+
+permisos = """
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+"""
+if "BLUETOOTH_CONNECT" not in xml:
+    xml = xml.replace("<application", permisos + "    <application", 1)
+
+xml = re.sub(r'android:label="[^"]*"', 'android:label="Imprimir CTC"', xml, count=1)
+xml = xml.replace('android:launchMode="singleTop"', 'android:launchMode="singleTask"')
+
+filtros = """
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>"""
+if "android.intent.action.SEND" not in xml:
+    xml = xml.replace("</activity>", filtros, 1)
+
+manifest.write_text(xml, encoding="utf-8")
+
+(app / "proguard-rules.pro").write_text(
+    "-keep class com.brother.** { *; }\n"
+    "-keep class com.rouninlabs.** { *; }\n"
+    "-dontwarn com.brother.**\n",
+    encoding="utf-8",
+)
+
+print(xml)
