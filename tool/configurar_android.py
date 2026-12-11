@@ -47,6 +47,25 @@ kts = gradle.read_text(encoding="utf-8")
 kts = re.sub(r"compileSdk = [^\n]+", "compileSdk = 37", kts, count=1)
 gradle.write_text(kts, encoding="utf-8")
 
+# Algunos plugins antiguos (file_picker, another_brother) compilan contra
+# SDK 34 y fallan con dependencias que exigen 36+. Se fuerza 37 en todos.
+raiz = pathlib.Path("android/build.gradle.kts")
+forzar = """subprojects {
+    afterEvaluate {
+        val ext = extensions.findByName("android") ?: return@afterEvaluate
+        runCatching {
+            ext.javaClass.getMethod("setCompileSdk", Integer::class.java).invoke(ext, 37)
+        }.recoverCatching {
+            ext.javaClass.getMethod("compileSdkVersion", Int::class.javaPrimitiveType).invoke(ext, 37)
+        }
+    }
+}
+
+"""
+texto = raiz.read_text(encoding="utf-8")
+if "setCompileSdk" not in texto:
+    raiz.write_text(forzar + texto, encoding="utf-8")
+
 (app / "proguard-rules.pro").write_text(
     "-keep class com.brother.** { *; }\n"
     "-keep class com.rouninlabs.** { *; }\n"
