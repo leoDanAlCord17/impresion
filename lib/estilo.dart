@@ -144,11 +144,16 @@ class Boton extends StatelessWidget {
             Icon(icono, color: fg, size: principal ? 26 : 22),
             const SizedBox(width: 12),
             Flexible(
-              child: Text(
-                texto,
-                overflow: TextOverflow.ellipsis,
-                style: estiloTitular(principal ? 19 : 15, color: fg),
-              ),
+              child: principal
+                  ? FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(texto, style: estiloTitular(19, color: fg)),
+                    )
+                  : Text(
+                      texto,
+                      overflow: TextOverflow.ellipsis,
+                      style: estiloTitular(15, color: fg),
+                    ),
             ),
           ],
         ),

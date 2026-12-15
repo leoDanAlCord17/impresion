@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'estilo.dart';
 
-const versionApp = '0.3.0';
+const versionApp = '0.3.1';
 const urlCodigo = 'github.com/leoDanAlCord17/impresion';
 
 /// Página de texto sencilla: título + bloques (encabezado, párrafo).
@@ -10,7 +10,8 @@ class PaginaTexto extends StatelessWidget {
   const PaginaTexto({super.key, required this.titulo, required this.bloques});
 
   final String titulo;
-  final List<(String, String)> bloques;
+  /// Cada bloque: encabezado + texto (String) o un widget propio.
+  final List<(String, Object)> bloques;
 
   @override
   Widget build(BuildContext context) {
@@ -27,7 +28,10 @@ class PaginaTexto extends StatelessWidget {
                 children: [
                   Text(encabezado, style: estiloTitular(18)),
                   const SizedBox(height: 8),
-                  Text(texto, style: const TextStyle(fontSize: 17, height: 1.4)),
+                  texto is Widget
+                      ? texto
+                      : Text('$texto',
+                          style: const TextStyle(fontSize: 17, height: 1.4)),
                 ],
               ),
             ),
@@ -60,7 +64,22 @@ const paginaInstrucciones = PaginaTexto(
     ),
     (
       'Qué significa cada luz',
-      'Verde: lista para imprimir.\nAmarilla: conectada, pero con un aviso (sin papel, tapa abierta, batería baja…).\nRoja: no responde. Revisa que esté encendida y que ningún otro móvil esté conectado a ella.\nGris: comprobando.\n\nLas luces se actualizan al abrir la app. Pulsa ⟳ para comprobar otra vez.'
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Luz(verde, 'Verde', 'Lista para imprimir.'),
+          _Luz(ambar, 'Amarilla',
+              'Conectada, pero con un aviso: sin papel, tapa abierta, batería baja…'),
+          _Luz(rojo, 'Roja',
+              'No responde. Revisa que esté encendida y que ningún otro móvil esté conectado a ella.'),
+          _Luz(null, 'Girando', 'Comprobando.'),
+          SizedBox(height: 6),
+          Text(
+            'Las luces se actualizan al abrir la app. Para comprobar otra vez, pulsa el botón de recargar (arriba a la derecha).',
+            style: TextStyle(fontSize: 17, height: 1.4),
+          ),
+        ],
+      ),
     ),
     (
       'Si el papel sale en blanco',
@@ -106,3 +125,57 @@ const paginaAcerca = PaginaTexto(
     ('Código', urlCodigo),
   ],
 );
+
+/// Una luz del semáforo con su nombre y explicación (para Instrucciones).
+class _Luz extends StatelessWidget {
+  const _Luz(this.color, this.nombre, this.texto);
+
+  final Color? color; // null = comprobando (rueda girando)
+  final String nombre;
+  final String texto;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: color == null
+                ? const SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: Padding(
+                      padding: EdgeInsets.all(3),
+                      child: CircularProgressIndicator(strokeWidth: 3),
+                    ),
+                  )
+                : Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: tinta, width: 3),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                    text: '$nombre: ',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                TextSpan(text: texto),
+              ]),
+              style: const TextStyle(fontSize: 17, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

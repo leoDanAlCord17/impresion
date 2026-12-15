@@ -83,8 +83,11 @@ if "setCompileSdk" not in texto:
     encoding="utf-8",
 )
 
-# Icono de la app (logo opción 5).
+# Icono de la app (logo opción 5). Se quita el icono adaptativo de Flutter
+# (mipmap-anydpi-*), que en Android 8+ tiene prioridad sobre los PNG.
 import shutil
+for d in (app / "src/main/res").glob("mipmap-anydpi*"):
+    shutil.rmtree(d)
 for d in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
     destino = app / f"src/main/res/mipmap-{d}"
     destino.mkdir(parents=True, exist_ok=True)
