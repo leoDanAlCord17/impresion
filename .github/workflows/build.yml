@@ -41,18 +41,18 @@ jobs:
           $AAPT dump permissions build/app/outputs/flutter-apk/app-release.apk
 
       - name: Renombrar APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk imprimir-ctc.apk
+        run: cp build/app/outputs/flutter-apk/app-release.apk cabprint.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: imprimir-ctc
-          path: imprimir-ctc.apk
+          name: cabprint
+          path: cabprint.apk
 
       # Publica el APK como "release" para descargarlo fácil desde el móvil.
       - name: Publicar release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Imprimir CTC (build ${{ github.run_number }})
-          files: imprimir-ctc.apk
+          name: CabPrint (build ${{ github.run_number }})
+          files: cabprint.apk
           make_latest: true
