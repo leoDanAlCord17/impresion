@@ -73,7 +73,7 @@ final paginaPrivacidad = PaginaTexto(
     ),
     (
       'Permisos que usa',
-      'Solo "Dispositivos cercanos" (Bluetooth), para hablar con la impresora.'
+      '"Dispositivos cercanos" (Bluetooth), para hablar con la impresora. En móviles con Android antiguo también puede pedir acceso a archivos, solo para que elijas el PDF.'
     ),
     (
       'Código libre',
