@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'estilo.dart';
 
-const versionApp = '0.3.1';
+const versionApp = '0.4.0';
 const urlCodigo = 'github.com/leoDanAlCord17/impresion';
 
 /// Página de texto sencilla: título + bloques (encabezado, párrafo).
@@ -56,7 +56,7 @@ const paginaInstrucciones = PaginaTexto(
     ),
     (
       '3. Imprime',
-      'Abre el PDF del albarán → Compartir → CabPrint. Se imprime solo. También puedes pulsar "Elegir PDF e imprimir". Elige 1 o 2 copias antes de imprimir.'
+      'Abre el PDF del albarán → Compartir → CabPrint. Se imprime solo. También puedes pulsar "Elegir PDF e imprimir". Elige 1 o 2 copias antes de imprimir, o pulsa + para más opciones (más copias, páginas, orientación, márgenes, densidad).'
     ),
     (
       'Reimprimir',

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:another_brother/printer_info.dart' show ErrorCode;
@@ -9,6 +10,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ajustes.dart';
 import 'estilo.dart';
 import 'impresoras.dart';
 import 'paginas.dart';
@@ -43,7 +45,7 @@ class PantallaPrincipal extends StatefulWidget {
 class _PantallaPrincipalState extends State<PantallaPrincipal>
     with WidgetsBindingObserver {
   static const _claveElegida = 'impresora_elegida';
-  static const _claveCopias = 'copias';
+  static const _claveOpciones = 'opciones';
   static const _claveUltimoNombre = 'ultimo_nombre';
 
   final _servicio = ServicioImpresoras();
@@ -51,7 +53,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
 
   List<ImpresoraRJ> _impresoras = [];
   String? _elegida; // MAC de la impresora seleccionada
-  int _copias = 1;
+  Opciones _opciones = Opciones();
+  Timer? _ocultar; // quita el mensaje de resultado al rato
   String? _ultimoRuta; // copia guardada del último documento
   String? _ultimoNombre;
   bool _buscando = false;
@@ -59,7 +62,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
   DateTime _ultimaComprobacion = DateTime(2000);
 
   Trabajo _trabajo = Trabajo.nada;
-  String _mensaje = 'Comparte un PDF con CabPrint o pulsa el botón.';
+  String _mensaje = '';
 
   ImpresoraRJ? get _actual {
     for (final i in _impresoras) {
@@ -79,6 +82,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _subCompartir?.cancel();
+    _ocultar?.cancel();
     super.dispose();
   }
 
@@ -95,7 +99,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
   Future<void> _iniciar() async {
     final prefs = await SharedPreferences.getInstance();
     _elegida = prefs.getString(_claveElegida);
-    _copias = prefs.getInt(_claveCopias) ?? 1;
+    final guardadas = prefs.getString(_claveOpciones);
+    if (guardadas != null) {
+      try {
+        _opciones = Opciones.deMapa(
+            (jsonDecode(guardadas) as Map).cast<String, Object?>());
+      } catch (_) {}
+    }
     _ultimoNombre = prefs.getString(_claveUltimoNombre);
     _ultimoRuta = await _buscarUltimo();
     if (mounted) setState(() {});
@@ -161,10 +171,26 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     await prefs.setString(_claveElegida, imp.mac);
   }
 
-  Future<void> _cambiarCopias(int n) async {
-    setState(() => _copias = n);
+  Future<void> _guardarOpciones() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_claveCopias, n);
+    await prefs.setString(_claveOpciones, jsonEncode(_opciones.aMapa()));
+  }
+
+  void _cambiarCopias(int n) {
+    setState(() => _opciones.copias = n);
+    _guardarOpciones();
+  }
+
+  Future<void> _abrirAjustes() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: fondo,
+      shape: const RoundedRectangleBorder(),
+      builder: (_) => HojaAjustes(opciones: _opciones),
+    );
+    setState(() {});
+    _guardarOpciones();
   }
 
   // --- Último documento (para reimprimir) ---
@@ -218,12 +244,18 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     } catch (_) {
       // Si no se puede guardar la copia, se imprime igual.
     }
-    await _imprimir(copia, _copias);
+    await _imprimir(copia, _opciones);
+    // El rango de páginas vale solo para esta impresión.
+    setState(() => _opciones
+      ..desde = null
+      ..hasta = null);
   }
 
   Future<void> _reimprimir() async {
     final ruta = _ultimoRuta;
-    if (ruta != null) await _imprimir(ruta, 1);
+    if (ruta != null) {
+      await _imprimir(ruta, Opciones.deMapa(_opciones.aMapa())..copias = 1);
+    }
   }
 
   Future<void> _imprimirPrueba() async {
@@ -233,10 +265,10 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
       return;
     }
     final ruta = await crearTicketPrueba(imp.nombre);
-    await _imprimir(ruta, 1, esPrueba: true);
+    await _imprimir(ruta, Opciones(), esPrueba: true);
   }
 
-  Future<void> _imprimir(String ruta, int copias, {bool esPrueba = false}) async {
+  Future<void> _imprimir(String ruta, Opciones o, {bool esPrueba = false}) async {
     // Si llega un PDF mientras se comprueban las luces, se espera.
     while (_ocupado) {
       await Future.delayed(const Duration(milliseconds: 300));
@@ -254,7 +286,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
       final codigo = await _servicio.imprimir(
         imp,
         ruta,
-        copias,
+        o,
         (texto) => _avisar(Trabajo.imprimiendo, texto),
       );
       _servicio.aplicar(imp, codigo);
@@ -278,12 +310,19 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     }
   }
 
+  /// Muestra el resultado. El de "impreso" y los errores se quitan solos.
   void _avisar(Trabajo t, String m) {
     if (!mounted) return;
+    _ocultar?.cancel();
     setState(() {
       _trabajo = t;
       _mensaje = m;
     });
+    if (t == Trabajo.ok || t == Trabajo.error) {
+      _ocultar = Timer(Duration(seconds: t == Trabajo.ok ? 4 : 10), () {
+        if (mounted) setState(() => _trabajo = Trabajo.nada);
+      });
+    }
   }
 
   void _abrir(Widget pagina) {
@@ -346,23 +385,37 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
                       ),
                       const SizedBox(height: 14),
                     ],
-                  const SizedBox(height: 14),
-                  _Resultado(trabajo: _trabajo, mensaje: _mensaje),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Text('COPIAS', style: estiloTitular(14)),
                       const SizedBox(width: 16),
                       for (final n in [1, 2]) ...[
-                        _Opcion(
+                        Opcion(
                           texto: '$n',
-                          activa: _copias == n,
+                          activa: _opciones.copias == n,
                           onTap: _ocupado ? null : () => _cambiarCopias(n),
                         ),
                         const SizedBox(width: 12),
                       ],
+                      Opcion(
+                        texto: _opciones.copias > 2 ? '${_opciones.copias}' : '+',
+                        activa: _opciones.copias > 2,
+                        etiqueta: 'Más opciones de impresión',
+                        onTap: _ocupado ? null : _abrirAjustes,
+                      ),
                     ],
                   ),
+                  if (_opciones.resumen().isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(_opciones.resumen(),
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w700)),
+                  ],
+                  if (_trabajo != Trabajo.nada) ...[
+                    const SizedBox(height: 22),
+                    _Resultado(trabajo: _trabajo, mensaje: _mensaje),
+                  ],
                 ],
               ),
             ),
@@ -444,40 +497,37 @@ class _TarjetaImpresora extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bateria = imp.bateria;
+    final estado =
+        bateria == null ? imp.detalle : '${imp.detalle} · Batería $bateria %';
     return Bloque(
       onTap: onTap,
-      etiqueta: '${imp.nombre}, ${imp.detalle}${elegida ? ', elegida' : ''}',
-      padding: const EdgeInsets.all(14),
+      sombra: 4,
+      etiqueta: '${imp.nombre}, $estado${elegida ? ', elegida' : ''}',
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Row(
         children: [
           _Semaforo(luz: imp.luz),
-          const SizedBox(width: 14),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(imp.nombre, style: estiloTitular(17)),
-                const SizedBox(height: 4),
-                Text(imp.detalle, style: const TextStyle(fontSize: 15)),
-                if (bateria != null) ...[
-                  const SizedBox(height: 2),
-                  Text('Batería: $bateria %',
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w700)),
-                ],
+                Text(imp.nombre, style: estiloTitular(15)),
+                const SizedBox(height: 2),
+                Text(estado, style: const TextStyle(fontSize: 14)),
               ],
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           Container(
-            width: 32,
-            height: 32,
+            width: 26,
+            height: 26,
             decoration: BoxDecoration(
               color: elegida ? tinta : blanco,
-              border: Border.all(color: tinta, width: 3),
+              border: Border.all(color: tinta, width: 2.5),
             ),
             child: elegida
-                ? const Icon(Icons.check, color: blanco, size: 22)
+                ? const Icon(Icons.check, color: blanco, size: 18)
                 : null,
           ),
         ],
@@ -496,12 +546,9 @@ class _Semaforo extends StatelessWidget {
   Widget build(BuildContext context) {
     if (luz == Luz.comprobando) {
       return const SizedBox(
-        width: 28,
-        height: 28,
-        child: Padding(
-          padding: EdgeInsets.all(3),
-          child: CircularProgressIndicator(strokeWidth: 3),
-        ),
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 3),
       );
     }
     final color = switch (luz) {
@@ -510,34 +557,13 @@ class _Semaforo extends StatelessWidget {
       _ => rojo,
     };
     return Container(
-      width: 28,
-      height: 28,
+      width: 20,
+      height: 20,
       decoration: BoxDecoration(
         color: color,
         shape: BoxShape.circle,
-        border: Border.all(color: tinta, width: 3),
+        border: Border.all(color: tinta, width: 2.5),
       ),
-    );
-  }
-}
-
-class _Opcion extends StatelessWidget {
-  const _Opcion({required this.texto, required this.activa, this.onTap});
-
-  final String texto;
-  final bool activa;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Bloque(
-      color: activa ? tinta : blanco,
-      sombra: activa ? 0 : 4,
-      onTap: onTap,
-      etiqueta: '$texto ${texto == '1' ? 'copia' : 'copias'}',
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-      child: Text(texto,
-          style: estiloTitular(22, color: activa ? blanco : tinta)),
     );
   }
 }
@@ -551,22 +577,23 @@ class _Resultado extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Widget icono = switch (trabajo) {
-      Trabajo.imprimiendo => const SizedBox(
-          width: 56, height: 56, child: CircularProgressIndicator(strokeWidth: 5)),
-      Trabajo.ok => const Icon(Icons.check_circle, size: 64, color: verde),
-      Trabajo.error => const Icon(Icons.error, size: 64, color: rojo),
-      Trabajo.nada => const Icon(Icons.print_outlined, size: 64, color: tinta),
+      Trabajo.ok => const Icon(Icons.check_circle, size: 30, color: verde),
+      Trabajo.error => const Icon(Icons.error, size: 30, color: rojo),
+      _ => const SizedBox(
+          width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 4)),
     };
     return Bloque(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      child: Column(
+      sombra: 4,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
         children: [
           icono,
-          const SizedBox(height: 14),
-          Text(
-            mensaje,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              mensaje,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
           ),
         ],
       ),

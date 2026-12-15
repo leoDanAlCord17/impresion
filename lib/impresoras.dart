@@ -24,6 +24,46 @@ class ImpresoraRJ {
   bool get es4230 => nombre.contains('4230');
 }
 
+/// Opciones de impresión. Por defecto: lo más simple y lo que mejor se lee.
+class Opciones {
+  int copias = 1;
+  int? desde; // null = todas las páginas
+  int? hasta;
+  bool horizontal = false;
+  bool ajustarAncho = true; // false = tamaño real
+  bool recortarMargenes = true;
+  int densidad = 5; // -5 (más claro) a +5 (más oscuro)
+
+  /// Lo que se recuerda entre usos (el rango de páginas no: es de cada vez).
+  Map<String, Object> aMapa() => {
+        'copias': copias,
+        'horizontal': horizontal,
+        'ajustarAncho': ajustarAncho,
+        'recortarMargenes': recortarMargenes,
+        'densidad': densidad,
+      };
+
+  static Opciones deMapa(Map<String, Object?> m) => Opciones()
+    ..copias = (m['copias'] as int?) ?? 1
+    ..horizontal = (m['horizontal'] as bool?) ?? false
+    ..ajustarAncho = (m['ajustarAncho'] as bool?) ?? true
+    ..recortarMargenes = (m['recortarMargenes'] as bool?) ?? true
+    ..densidad = (m['densidad'] as int?) ?? 5;
+
+  /// Resumen corto de lo que no está por defecto, para mostrarlo en pantalla.
+  String resumen() {
+    final partes = <String>[
+      if (desde != null || hasta != null)
+        'Páginas ${desde ?? 1}–${hasta ?? 'fin'}',
+      if (horizontal) 'Horizontal',
+      if (!ajustarAncho) 'Tamaño real',
+      if (!recortarMargenes) 'Con márgenes',
+      if (densidad != 5) 'Densidad ${densidad > 0 ? '+' : ''}$densidad',
+    ];
+    return partes.join(' · ');
+  }
+}
+
 /// Habla con las impresoras Brother RJ por Bluetooth (SDK oficial de Brother).
 class ServicioImpresoras {
   /// Brother nombra el Bluetooth "RJ-4030_1234", "RJ-4230B_5893", etc.
@@ -42,14 +82,15 @@ class ServicioImpresoras {
     return [for (final p in lista) ImpresoraRJ(p.modelName, p.macAddress)];
   }
 
-  PrinterInfo _info(ImpresoraRJ imp) => PrinterInfo()
+  PrinterInfo _info(ImpresoraRJ imp, [Opciones? o]) => PrinterInfo()
     ..printerModel = imp.es4230 ? Model.RJ_4230B : Model.RJ_4030
     ..port = Port.BLUETOOTH
     ..macAddress = imp.mac
-    ..printMode = PrintMode.FIT_TO_PAGE
+    ..printMode = (o?.ajustarAncho ?? true) ? PrintMode.FIT_TO_PAGE : PrintMode.ORIGINAL
+    ..orientation = (o?.horizontal ?? false) ? Orientation.LANDSCAPE : Orientation.PORTRAIT
     ..isAutoCut = false
     ..numberOfCopies = 1
-    ..rjDensity = 5
+    ..rjDensity = o?.densidad ?? 5
     // Rollo continuo de 102 mm (4").
     ..binCustomPaper =
         imp.es4230 ? BinPaper_RJ4230.RD_W4in : BinPaper_RJ4030.RD_W4in;
@@ -98,16 +139,17 @@ class ServicioImpresoras {
         : null;
   }
 
-  /// Imprime un PDF o una imagen, [copias] veces, con un reintento si
-  /// falla la conexión. Los PDF se imprimen sin los márgenes blancos.
+  /// Imprime un PDF o una imagen según [o], con un reintento si falla la
+  /// conexión. Por defecto los PDF se imprimen sin los márgenes blancos.
   Future<ErrorCode> imprimir(
     ImpresoraRJ imp,
     String ruta,
-    int copias,
+    Opciones o,
     void Function(String) progreso,
   ) async {
+    final copias = o.copias;
     final printer = Printer();
-    await printer.setPrinterInfo(_info(imp));
+    await printer.setPrinterInfo(_info(imp, o));
 
     // Prepara las páginas: imágenes recortadas, o el PDF tal cual si falla.
     List<String>? imagenes;
@@ -115,7 +157,9 @@ class ServicioImpresoras {
     if (esPdf) {
       progreso('Preparando documento…');
       try {
-        imagenes = await _paginasRecortadas(ruta);
+        imagenes = o.recortarMargenes
+            ? await _paginasRecortadas(ruta, o.desde, o.hasta)
+            : null;
       } catch (_) {
         imagenes = null; // se imprime el PDF sin recortar
       }
@@ -124,14 +168,25 @@ class ServicioImpresoras {
     }
 
     final lista = imagenes;
-    final totalPaginas = lista?.length ?? await printer.getPdfFilePages(ruta);
+    // Páginas a imprimir: las imágenes ya vienen filtradas por el rango.
+    var primera = 1;
+    int ultima;
+    if (lista != null) {
+      ultima = lista.length;
+    } else {
+      final total = await printer.getPdfFilePages(ruta);
+      primera = (o.desde ?? 1).clamp(1, total < 1 ? 1 : total);
+      ultima = (o.hasta ?? total).clamp(primera, total < 1 ? 1 : total);
+      if (total <= 0) ultima = 0;
+    }
+    final totalPaginas = ultima - primera + 1;
     if (totalPaginas <= 0) return ErrorCode.ERROR_WRONG_LABEL;
 
     for (var c = 1; c <= copias; c++) {
-      for (var p = 1; p <= totalPaginas; p++) {
+      for (var p = primera; p <= ultima; p++) {
         final copiaTxt = copias > 1 ? ' (copia $c de $copias)' : '';
         progreso(totalPaginas > 1
-            ? 'Imprimiendo página $p de $totalPaginas$copiaTxt…'
+            ? 'Imprimiendo página ${p - primera + 1} de $totalPaginas$copiaTxt…'
             : 'Imprimiendo$copiaTxt…');
         final codigo = await _conReintento(() => lista != null
             ? printer.printFile(lista[p - 1])
@@ -165,12 +220,15 @@ class ServicioImpresoras {
   /// Convierte cada página del PDF en imagen y le quita los márgenes blancos,
   /// para que al ajustarla a 102 mm el texto salga lo más grande posible.
   /// Las páginas en blanco se saltan.
-  Future<List<String>> _paginasRecortadas(String ruta) async {
+  Future<List<String>> _paginasRecortadas(
+      String ruta, int? desde, int? hasta) async {
     final tmp = await getTemporaryDirectory();
     final doc = await pdfx.PdfDocument.openFile(ruta);
     final salida = <String>[];
     try {
-      for (var i = 1; i <= doc.pagesCount; i++) {
+      final ini = (desde ?? 1).clamp(1, doc.pagesCount);
+      final fin = (hasta ?? doc.pagesCount).clamp(ini, doc.pagesCount);
+      for (var i = ini; i <= fin; i++) {
         final pagina = await doc.getPage(i);
         final escala = _anchoRender / pagina.width;
         final render = await pagina.render(
