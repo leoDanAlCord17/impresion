@@ -18,8 +18,18 @@ permisos = """
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
 """
+# Quita permisos que añade el plugin de Brother y que la app no usa:
+# sin Internet nada puede salir del móvil.
+quitar = """
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+"""
 if "BLUETOOTH_CONNECT" not in xml:
-    xml = xml.replace("<application", permisos + "    <application", 1)
+    xml = xml.replace("<application", permisos + quitar + "    <application", 1)
+if "xmlns:tools" not in xml:
+    xml = xml.replace("<manifest ", '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
 
 xml = re.sub(r'android:label="[^"]*"', 'android:label="Imprimir CTC"', xml, count=1)
 xml = xml.replace('android:launchMode="singleTop"', 'android:launchMode="singleTask"')

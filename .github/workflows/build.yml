@@ -35,6 +35,11 @@ jobs:
       - name: Compilar APK
         run: flutter build apk --release
 
+      - name: Listar permisos del APK
+        run: |
+          AAPT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)aapt
+          $AAPT dump permissions build/app/outputs/flutter-apk/app-release.apk
+
       - name: Renombrar APK
         run: cp build/app/outputs/flutter-apk/app-release.apk imprimir-ctc.apk
 

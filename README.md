@@ -8,6 +8,19 @@ App Android para imprimir albaranes en PDF desde el móvil en impresoras Brother
 2. Abrir el PDF → **Compartir** → **Imprimir CTC**. Se imprime directamente.
 3. También se puede abrir la app y pulsar **Elegir PDF e imprimir**.
 
+## Funciones
+
+- Lista de impresoras emparejadas con luz de estado (verde: en línea, amarilla: aviso, roja: sin conexión). Se elige tocando y la app la recuerda.
+- Menú ☰ con Instrucciones, Privacidad y código libre, y Acerca de.
+
+## Privacidad
+
+Sin permiso de Internet, sin cuentas, sin estadísticas. Los documentos solo viajan por Bluetooth del móvil a la impresora. Solo se guarda en el móvil la impresora elegida.
+
+## Licencia
+
+MIT. Usa el SDK de Brother (propiedad de Brother Industries) mediante `another_brother` (BSD).
+
 ## Descargar el APK
 
 Pestaña **Releases** del repositorio → última versión → `imprimir-ctc.apk`.

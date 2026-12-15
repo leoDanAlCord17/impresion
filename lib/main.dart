@@ -1,11 +1,14 @@
 import 'dart:async';
 
-import 'package:another_brother/custom_paper.dart';
 import 'package:another_brother/printer_info.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'impresoras.dart';
+import 'paginas.dart';
 
 void main() => runApp(const ImpresionApp());
 
@@ -21,56 +24,46 @@ class ImpresionApp extends StatelessWidget {
         colorSchemeSeed: const Color(0xFF1B7F3B),
         useMaterial3: true,
       ),
-      home: const PantallaImpresion(),
+      home: const PantallaPrincipal(),
     );
   }
 }
 
-/// Estado que se muestra al conductor.
-enum Estado { listo, trabajando, ok, error }
+/// Estado del último trabajo de impresión.
+enum Trabajo { nada, imprimiendo, ok, error }
 
-class PantallaImpresion extends StatefulWidget {
-  const PantallaImpresion({super.key});
+class PantallaPrincipal extends StatefulWidget {
+  const PantallaPrincipal({super.key});
 
   @override
-  State<PantallaImpresion> createState() => _PantallaImpresionState();
+  State<PantallaPrincipal> createState() => _PantallaPrincipalState();
 }
 
-class _PantallaImpresionState extends State<PantallaImpresion> {
-  /// Nombres Bluetooth que buscamos entre los dispositivos emparejados.
-  /// Brother los nombra "RJ-4030_1234", "RJ-4230B_5893", etc.
-  static const _modelosBuscados = ['RJ-4030', 'RJ-4230B'];
+class _PantallaPrincipalState extends State<PantallaPrincipal> {
+  static const _claveElegida = 'impresora_elegida';
 
+  final _servicio = ServicioImpresoras();
   StreamSubscription<List<SharedMediaFile>>? _subCompartir;
 
-  Estado _estado = Estado.listo;
-  String _mensaje = 'Comparte un PDF con esta app para imprimirlo.';
-  String? _impresora;
+  List<ImpresoraRJ> _impresoras = [];
+  String? _elegida; // MAC de la impresora seleccionada
+  bool _buscando = false;
+  bool _ocupado = false; // comprobando o imprimiendo: no mezclar conexiones
+
+  Trabajo _trabajo = Trabajo.nada;
+  String _mensaje = 'Comparte un PDF con "Imprimir CTC" o pulsa el botón.';
+
+  ImpresoraRJ? get _actual {
+    for (final i in _impresoras) {
+      if (i.mac == _elegida) return i;
+    }
+    return null;
+  }
 
   @override
   void initState() {
     super.initState();
     _iniciar();
-  }
-
-  Future<void> _iniciar() async {
-    await _pedirPermisos();
-    await _detectarImpresora(silencioso: true);
-
-    // PDF compartido con la app ya abierta.
-    _subCompartir = ReceiveSharingIntent.instance.getMediaStream().listen(
-      (archivos) {
-        if (archivos.isNotEmpty) _imprimir(archivos.first.path);
-      },
-      onError: (_) {},
-    );
-
-    // PDF compartido que abrió la app.
-    final iniciales = await ReceiveSharingIntent.instance.getInitialMedia();
-    if (iniciales.isNotEmpty) {
-      await _imprimir(iniciales.first.path);
-      ReceiveSharingIntent.instance.reset();
-    }
   }
 
   @override
@@ -79,44 +72,70 @@ class _PantallaImpresionState extends State<PantallaImpresion> {
     super.dispose();
   }
 
-  Future<bool> _pedirPermisos() async {
-    final resultados = await [
-      Permission.bluetoothConnect,
-      Permission.bluetoothScan,
-    ].request();
-    final denegado = resultados.values.any((s) => s.isPermanentlyDenied);
-    if (denegado) {
-      _poner(Estado.error,
-          'Falta el permiso de "Dispositivos cercanos". Actívalo en Ajustes → Aplicaciones → Imprimir CTC → Permisos.');
+  Future<void> _iniciar() async {
+    final prefs = await SharedPreferences.getInstance();
+    _elegida = prefs.getString(_claveElegida);
+
+    _subCompartir = ReceiveSharingIntent.instance.getMediaStream().listen(
+      (archivos) {
+        if (archivos.isNotEmpty) _imprimir(archivos.first.path);
+      },
+      onError: (_) {},
+    );
+
+    await _actualizar();
+
+    final iniciales = await ReceiveSharingIntent.instance.getInitialMedia();
+    if (iniciales.isNotEmpty) {
+      await _imprimir(iniciales.first.path);
+      ReceiveSharingIntent.instance.reset();
+    }
+  }
+
+  Future<bool> _permisos() async {
+    final r = await [Permission.bluetoothConnect, Permission.bluetoothScan]
+        .request();
+    if (r.values.any((s) => s.isDenied || s.isPermanentlyDenied)) {
+      _avisar(Trabajo.error,
+          'Falta el permiso "Dispositivos cercanos". Actívalo en Ajustes → Aplicaciones → Imprimir CTC → Permisos.');
       return false;
     }
     return true;
   }
 
-  /// Busca entre los dispositivos Bluetooth emparejados una RJ compatible.
-  Future<BluetoothPrinter?> _detectarImpresora({bool silencioso = false}) async {
+  /// Busca las impresoras emparejadas y comprueba la luz de cada una.
+  Future<void> _actualizar() async {
+    if (_ocupado || !await _permisos()) return;
+    setState(() {
+      _buscando = true;
+      _ocupado = true;
+    });
     try {
-      final printer = Printer();
-      final info = PrinterInfo()
-        ..printerModel = Model.RJ_4030
-        ..port = Port.BLUETOOTH;
-      await printer.setPrinterInfo(info);
-      final encontradas = await printer.getBluetoothPrinters(_modelosBuscados);
-      if (encontradas.isEmpty) {
-        setState(() => _impresora = null);
-        if (!silencioso) {
-          _poner(Estado.error,
-              'No hay ninguna impresora RJ-4030 o RJ-4230B emparejada. Emparéjala en Ajustes → Bluetooth y vuelve a intentarlo.');
-        }
-        return null;
+      final lista = await _servicio.buscarEmparejadas();
+      setState(() => _impresoras = lista);
+      // Si solo hay una, o la elegida ya no está, se elige la primera.
+      if (lista.isNotEmpty && _actual == null) await _elegir(lista.first);
+      for (final imp in lista) {
+        setState(() {}); // muestra "Comprobando…"
+        await _servicio.comprobar(imp);
+        if (mounted) setState(() {});
       }
-      final elegida = encontradas.first;
-      setState(() => _impresora = elegida.modelName);
-      return elegida;
     } catch (e) {
-      if (!silencioso) _poner(Estado.error, 'Error buscando la impresora: $e');
-      return null;
+      _avisar(Trabajo.error, 'No se pudo buscar impresoras: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _buscando = false;
+          _ocupado = false;
+        });
+      }
     }
+  }
+
+  Future<void> _elegir(ImpresoraRJ imp) async {
+    setState(() => _elegida = imp.mac);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_claveElegida, imp.mac);
   }
 
   Future<void> _elegirArchivo() async {
@@ -129,130 +148,135 @@ class _PantallaImpresionState extends State<PantallaImpresion> {
   }
 
   Future<void> _imprimir(String ruta) async {
-    if (_estado == Estado.trabajando) return;
-    _poner(Estado.trabajando, 'Buscando impresora…');
+    // Si llega un PDF mientras se comprueban las luces, se espera.
+    while (_ocupado) {
+      await Future.delayed(const Duration(milliseconds: 300));
+    }
+    final imp = _actual;
+    if (imp == null) {
+      _avisar(Trabajo.error,
+          'No hay ninguna impresora elegida. Empareja una en Ajustes → Bluetooth y pulsa ⟳.');
+      return;
+    }
 
-    if (!await _pedirPermisos()) return;
-    final bt = await _detectarImpresora();
-    if (bt == null) return;
-
-    final es4230 = bt.modelName.contains('4230');
-    final printer = Printer();
-    final info = PrinterInfo()
-      ..printerModel = es4230 ? Model.RJ_4230B : Model.RJ_4030
-      ..port = Port.BLUETOOTH
-      ..macAddress = bt.macAddress
-      ..printMode = PrintMode.FIT_TO_PAGE
-      ..isAutoCut = false
-      ..numberOfCopies = 1
-      // Densidad máxima (rango -5 a +5) mientras probamos impresiones claras.
-      ..rjDensity = 5
-      // Rollo continuo de 102 mm (4").
-      ..binCustomPaper =
-          es4230 ? BinPaper_RJ4230.RD_W4in : BinPaper_RJ4030.RD_W4in;
-
+    setState(() => _ocupado = true);
+    _avisar(Trabajo.imprimiendo, 'Conectando con ${imp.nombre}…');
     try {
-      await printer.setPrinterInfo(info);
-      PrinterStatus estado;
-
-      if (ruta.toLowerCase().endsWith('.pdf')) {
-        final paginas = await printer.getPdfFilePages(ruta);
-        if (paginas <= 0) {
-          _poner(Estado.error, 'No se pudo leer el PDF.');
-          return;
-        }
-        estado = PrinterStatus();
-        for (var p = 1; p <= paginas; p++) {
-          _poner(Estado.trabajando, 'Imprimiendo página $p de $paginas…');
-          estado = await printer.printPdfFile(ruta, p);
-          if (estado.errorCode != ErrorCode.ERROR_NONE) break;
-        }
+      final codigo = await _servicio.imprimir(
+        imp,
+        ruta,
+        (texto) => _avisar(Trabajo.imprimiendo, texto),
+      );
+      _servicio.aplicar(imp, codigo);
+      if (codigo == ErrorCode.ERROR_NONE) {
+        _avisar(Trabajo.ok, 'Impreso correctamente.');
       } else {
-        _poner(Estado.trabajando, 'Imprimiendo…');
-        estado = await printer.printFile(ruta);
-      }
-
-      if (estado.errorCode == ErrorCode.ERROR_NONE) {
-        _poner(Estado.ok, 'Impreso correctamente.');
-      } else {
-        _poner(Estado.error, _traducirError(estado.errorCode));
+        _avisar(Trabajo.error, imp.detalle);
       }
     } catch (e) {
-      _poner(Estado.error, 'Error al imprimir: $e');
+      imp
+        ..luz = Luz.roja
+        ..detalle = 'Sin conexión';
+      _avisar(Trabajo.error, 'Error al imprimir: $e');
+    } finally {
+      if (mounted) setState(() => _ocupado = false);
     }
   }
 
-  String _traducirError(ErrorCode codigo) {
-    if (codigo == ErrorCode.ERROR_COMMUNICATION_ERROR ||
-        codigo == ErrorCode.ERROR_BROTHER_PRINTER_NOT_FOUND) {
-      return 'No se puede conectar con la impresora. Comprueba que está encendida, con el Bluetooth activo y que ningún otro móvil está conectado a ella.';
-    }
-    if (codigo == ErrorCode.ERROR_PAPER_EMPTY) return 'La impresora no tiene papel.';
-    if (codigo == ErrorCode.ERROR_COVER_OPEN) return 'La tapa de la impresora está abierta.';
-    if (codigo == ErrorCode.ERROR_BATTERY_EMPTY) return 'La batería de la impresora está agotada.';
-    if (codigo == ErrorCode.ERROR_PAPER_JAM) return 'Papel atascado.';
-    if (codigo == ErrorCode.ERROR_OVERHEAT) return 'La impresora está demasiado caliente. Espera un poco.';
-    if (codigo == ErrorCode.ERROR_WRONG_LABEL) return 'El papel no es el correcto (debe ser rollo de 102 mm).';
-    return 'Error de impresión: ${codigo.getName()}';
-  }
-
-  void _poner(Estado e, String m) {
+  void _avisar(Trabajo t, String m) {
     if (!mounted) return;
     setState(() {
-      _estado = e;
+      _trabajo = t;
       _mensaje = m;
     });
   }
 
+  void _abrir(Widget pagina) {
+    Navigator.pop(context); // cierra el menú
+    Navigator.push(context, MaterialPageRoute(builder: (_) => pagina));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final esquema = Theme.of(context).colorScheme;
-    final (icono, color) = switch (_estado) {
-      Estado.listo => (Icons.print, esquema.primary),
-      Estado.trabajando => (Icons.hourglass_top, esquema.primary),
-      Estado.ok => (Icons.check_circle, Colors.green),
-      Estado.error => (Icons.error, Colors.red),
-    };
-
+    final t = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Imprimir CTC')),
+      appBar: AppBar(
+        title: const Text('Imprimir CTC'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Comprobar impresoras',
+            onPressed: _ocupado ? null : _actualizar,
+          ),
+        ],
+      ),
+      drawer: Drawer(
+        child: ListView(
+          children: [
+            const DrawerHeader(
+              child: Align(
+                alignment: Alignment.bottomLeft,
+                child: Text('Imprimir CTC', style: TextStyle(fontSize: 24)),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.menu_book),
+              title: const Text('Instrucciones'),
+              onTap: () => _abrir(paginaInstrucciones),
+            ),
+            ListTile(
+              leading: const Icon(Icons.lock),
+              title: const Text('Privacidad y código libre'),
+              onTap: () => _abrir(paginaPrivacidad),
+            ),
+            ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: const Text('Acerca de'),
+              onTap: () => _abrir(paginaAcerca),
+            ),
+          ],
+        ),
+      ),
       body: SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Card(
-                child: ListTile(
-                  leading: Icon(
-                    Icons.bluetooth,
-                    color: _impresora == null ? Colors.grey : esquema.primary,
-                  ),
-                  title: Text(_impresora ?? 'Sin impresora emparejada'),
-                  subtitle: const Text('Impresora'),
-                  trailing: IconButton(
-                    icon: const Icon(Icons.refresh),
-                    tooltip: 'Buscar de nuevo',
-                    onPressed: _estado == Estado.trabajando
-                        ? null
-                        : () => _detectarImpresora(),
-                  ),
+              Expanded(
+                child: ListView(
+                  children: [
+                    Text('Impresoras', style: t.titleMedium),
+                    const SizedBox(height: 8),
+                    if (_impresoras.isEmpty)
+                      Card(
+                        child: ListTile(
+                          leading: const Icon(Icons.bluetooth_disabled),
+                          title: Text(_buscando
+                              ? 'Buscando impresoras…'
+                              : 'No hay impresoras emparejadas'),
+                          subtitle: _buscando
+                              ? null
+                              : const Text(
+                                  'Emparéjala en Ajustes → Bluetooth y pulsa ⟳.'),
+                        ),
+                      )
+                    else
+                      // Lista fija: se elige tocando, no se arrastra.
+                      for (final imp in _impresoras)
+                        _TarjetaImpresora(
+                          imp: imp,
+                          elegida: imp.mac == _elegida,
+                          onTap: _ocupado ? null : () => _elegir(imp),
+                        ),
+                    const SizedBox(height: 48),
+                    _Resultado(trabajo: _trabajo, mensaje: _mensaje),
+                  ],
                 ),
               ),
-              const Spacer(),
-              if (_estado == Estado.trabajando)
-                const Center(child: CircularProgressIndicator())
-              else
-                Icon(icono, size: 96, color: color),
-              const SizedBox(height: 24),
-              Text(
-                _mensaje,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const Spacer(),
+              const SizedBox(height: 12),
               FilledButton.icon(
-                onPressed: _estado == Estado.trabajando ? null : _elegirArchivo,
+                onPressed: _ocupado || _actual == null ? null : _elegirArchivo,
                 icon: const Icon(Icons.picture_as_pdf),
                 label: const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
@@ -264,6 +288,114 @@ class _PantallaImpresionState extends State<PantallaImpresion> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _TarjetaImpresora extends StatelessWidget {
+  const _TarjetaImpresora({
+    required this.imp,
+    required this.elegida,
+    required this.onTap,
+  });
+
+  final ImpresoraRJ imp;
+  final bool elegida;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final esquema = Theme.of(context).colorScheme;
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: elegida ? esquema.primary : Colors.transparent,
+          width: 2,
+        ),
+      ),
+      child: ListTile(
+        onTap: onTap,
+        leading: _Semaforo(luz: imp.luz),
+        title: Text(imp.nombre),
+        subtitle: Text(imp.detalle),
+        trailing: Icon(
+          elegida ? Icons.check_circle : Icons.radio_button_unchecked,
+          color: elegida ? esquema.primary : Colors.grey,
+        ),
+      ),
+    );
+  }
+}
+
+/// Luz de estado: verde, amarilla, roja o gris (comprobando).
+class _Semaforo extends StatelessWidget {
+  const _Semaforo({required this.luz});
+
+  final Luz luz;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (luz) {
+      Luz.verde => Colors.green,
+      Luz.amarilla => Colors.amber,
+      Luz.roja => Colors.red,
+      Luz.comprobando => Colors.grey,
+    };
+    final punto = Container(
+      width: 18,
+      height: 18,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        boxShadow: [
+          if (luz != Luz.comprobando)
+            BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 8),
+        ],
+      ),
+    );
+    return SizedBox(
+      width: 28,
+      height: 28,
+      child: Center(
+        child: luz == Luz.comprobando
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : punto,
+      ),
+    );
+  }
+}
+
+class _Resultado extends StatelessWidget {
+  const _Resultado({required this.trabajo, required this.mensaje});
+
+  final Trabajo trabajo;
+  final String mensaje;
+
+  @override
+  Widget build(BuildContext context) {
+    final esquema = Theme.of(context).colorScheme;
+    final Widget icono = switch (trabajo) {
+      Trabajo.imprimiendo => const SizedBox(
+          width: 64, height: 64, child: CircularProgressIndicator()),
+      Trabajo.ok => const Icon(Icons.check_circle, size: 80, color: Colors.green),
+      Trabajo.error => const Icon(Icons.error, size: 80, color: Colors.red),
+      Trabajo.nada => Icon(Icons.print, size: 80, color: esquema.primary),
+    };
+    return Column(
+      children: [
+        icono,
+        const SizedBox(height: 16),
+        Text(
+          mensaje,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+      ],
     );
   }
 }

@@ -1,7 +1,7 @@
 name: impresion_ctc
 description: "Imprimir albaranes desde el móvil en impresoras Brother RJ-4030 y RJ-4230B por Bluetooth."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -16,6 +16,7 @@ dependencies:
   receive_sharing_intent: ^1.8.1
   file_picker: ^8.1.2
   permission_handler: ^11.3.1
+  shared_preferences: ^2.3.2
 
 dev_dependencies:
   flutter_test:
