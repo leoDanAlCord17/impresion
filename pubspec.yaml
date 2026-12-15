@@ -1,7 +1,7 @@
 name: impresion_ctc
-description: "Imprimir albaranes desde el móvil en impresoras Brother RJ-4030 y RJ-4230B por Bluetooth."
+description: "CabPrint: imprimir albaranes desde el móvil en impresoras Brother RJ-4030 y RJ-4230B por Bluetooth."
 publish_to: 'none'
-version: 0.2.0+2
+version: 0.3.0+3
 
 environment:
   sdk: ">=3.0.0 <4.0.0"
@@ -17,6 +17,9 @@ dependencies:
   file_picker: ^8.1.2
   permission_handler: ^11.3.1
   shared_preferences: ^2.3.2
+  path_provider: ^2.1.4
+  pdfx: ^2.6.0
+  image: ^4.2.0
 
 dev_dependencies:
   flutter_test:
@@ -24,3 +27,14 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: ArchivoBlack
+      fonts:
+        - asset: assets/fonts/ArchivoBlack-Regular.ttf
+    - family: SpaceGrotesk
+      fonts:
+        - asset: assets/fonts/SpaceGrotesk_400Regular.ttf
+        - asset: assets/fonts/SpaceGrotesk_500Medium.ttf
+          weight: 500
+        - asset: assets/fonts/SpaceGrotesk_700Bold.ttf
+          weight: 700

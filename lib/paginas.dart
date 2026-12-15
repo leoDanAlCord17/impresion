@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
-const versionApp = '0.2.0';
+import 'estilo.dart';
+
+const versionApp = '0.3.0';
 const urlCodigo = 'github.com/leoDanAlCord17/impresion';
 
 /// Página de texto sencilla: título + bloques (encabezado, párrafo).
@@ -12,17 +14,24 @@ class PaginaTexto extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
     return Scaffold(
-      appBar: AppBar(title: Text(titulo)),
+      appBar: AppBar(title: Text(titulo, style: estiloTitular(22))),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(20, 8, 26, 32),
         children: [
           for (final (encabezado, texto) in bloques) ...[
-            Text(encabezado, style: t.titleMedium),
-            const SizedBox(height: 6),
-            Text(texto, style: t.bodyLarge),
-            const SizedBox(height: 20),
+            Bloque(
+              sombra: 5,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(encabezado, style: estiloTitular(18)),
+                  const SizedBox(height: 8),
+                  Text(texto, style: const TextStyle(fontSize: 17, height: 1.4)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
           ],
         ],
       ),
@@ -30,46 +39,50 @@ class PaginaTexto extends StatelessWidget {
   }
 }
 
-final paginaInstrucciones = PaginaTexto(
+const paginaInstrucciones = PaginaTexto(
   titulo: 'Instrucciones',
-  bloques: const [
+  bloques: [
     (
       '1. Empareja la impresora (solo una vez)',
       'Enciende la impresora y activa su Bluetooth. Ve a Ajustes del móvil → Bluetooth y emparéjala. Saldrá como "RJ-4030_…" o "RJ-4230B_…". Si pide PIN, prueba 0000.'
     ),
     (
       '2. Elige la impresora',
-      'En la pantalla principal toca la impresora que quieres usar. Queda marcada y la app la recuerda.'
+      'Toca la impresora que vas a usar. Queda marcada con ✓ y la app la recuerda.'
     ),
     (
       '3. Imprime',
-      'Abre el PDF del albarán → Compartir → Imprimir CTC. Se imprime solo. También puedes pulsar "Elegir PDF e imprimir" dentro de la app.'
+      'Abre el PDF del albarán → Compartir → CabPrint. Se imprime solo. También puedes pulsar "Elegir PDF e imprimir". Elige 1 o 2 copias antes de imprimir.'
+    ),
+    (
+      'Reimprimir',
+      'Si el ticket sale roto o necesitas otra copia, pulsa "Reimprimir". Vuelve a imprimir el último documento sin buscarlo.'
     ),
     (
       'Qué significa cada luz',
-      '🟢 Verde: en línea, lista para imprimir.\n🟡 Amarilla: conectada pero con un aviso (sin papel, tapa abierta, batería…).\n🔴 Roja: no responde. Revisa que esté encendida y que ningún otro móvil esté conectado a ella.\n⚪ Gris: comprobando.\n\nPulsa ⟳ arriba para comprobar de nuevo.'
+      'Verde: lista para imprimir.\nAmarilla: conectada, pero con un aviso (sin papel, tapa abierta, batería baja…).\nRoja: no responde. Revisa que esté encendida y que ningún otro móvil esté conectado a ella.\nGris: comprobando.\n\nLas luces se actualizan al abrir la app. Pulsa ⟳ para comprobar otra vez.'
     ),
     (
-      'Si sale el papel en blanco',
-      '• El rollo debe ir con la cara exterior hacia el cabezal.\n• En la impresora, el tipo de papel debe ser continuo, no "Die-cut" (Menú → Soportes → Detec. autom.).\n• Usa solo el cargador del camión o el adaptador original de Brother. Un cargador de móvil u otro genérico no da potencia suficiente y la impresión sale en blanco.'
+      'Si el papel sale en blanco',
+      'Menú ☰ → "Imprimir ticket de prueba". Si la prueba también sale en blanco:\n• El rollo debe ir con la cara exterior hacia el cabezal.\n• En la impresora, el tipo de papel debe ser continuo, no "Die-cut" (Menú → Soportes → Detec. autom.).\n• Usa solo el cable del camión o el cargador original de Brother. Un cargador de móvil no da potencia suficiente.'
     ),
   ],
 );
 
-final paginaPrivacidad = PaginaTexto(
-  titulo: 'Privacidad y código libre',
-  bloques: const [
+const paginaPrivacidad = PaginaTexto(
+  titulo: 'Privacidad',
+  bloques: [
     (
       'No recoge ningún dato',
-      'La app no tiene cuentas, ni publicidad, ni estadísticas de uso. No guarda tus documentos: solo los lee en el momento de imprimirlos.'
+      'Sin cuentas, sin publicidad y sin estadísticas de uso.'
     ),
     (
       'Nada sale del móvil',
-      'La app no tiene permiso de Internet, así que no puede enviar nada a ningún servidor. Puedes comprobarlo en Ajustes → Aplicaciones → Imprimir CTC → Permisos. El documento solo viaja por Bluetooth, directamente del móvil a la impresora.'
+      'La app no tiene permiso de Internet: no puede enviar nada a ningún servidor. Compruébalo en Ajustes → Aplicaciones → CabPrint → Permisos. El documento solo viaja por Bluetooth, del móvil a la impresora.'
     ),
     (
       'Qué guarda en el móvil',
-      'Solo la impresora que elegiste, para recordarla la próxima vez. Se borra al desinstalar la app.'
+      '• La impresora elegida y el número de copias.\n• Una copia del último documento impreso, para poder reimprimirlo. Se sustituye con cada impresión nueva.\n\nTodo se borra al desinstalar la app.'
     ),
     (
       'Permisos que usa',
@@ -77,16 +90,16 @@ final paginaPrivacidad = PaginaTexto(
     ),
     (
       'Código libre',
-      'Es un proyecto de código abierto con licencia MIT: cualquiera puede revisar, copiar o mejorar el código en $urlCodigo.\n\nUsa el SDK oficial de impresión de Brother (propiedad de Brother Industries) a través de la librería another_brother (licencia BSD).'
+      'Proyecto de código abierto con licencia MIT: cualquiera puede revisar, copiar o mejorar el código en $urlCodigo.\n\nUsa el SDK oficial de impresión de Brother (propiedad de Brother Industries) a través de la librería another_brother (licencia BSD).'
     ),
   ],
 );
 
-final paginaAcerca = PaginaTexto(
+const paginaAcerca = PaginaTexto(
   titulo: 'Acerca de',
-  bloques: const [
+  bloques: [
     (
-      'Imprimir CTC',
+      'CabPrint',
       'Versión $versionApp\n\nImprime albaranes en PDF desde el móvil en impresoras Brother RJ-4030 y RJ-4230B por Bluetooth, sin apps de pago.'
     ),
     ('Autor', 'Leo Alvarez'),

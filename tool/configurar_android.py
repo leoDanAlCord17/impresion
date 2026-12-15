@@ -31,7 +31,7 @@ if "BLUETOOTH_CONNECT" not in xml:
 if "xmlns:tools" not in xml:
     xml = xml.replace("<manifest ", '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
 
-xml = re.sub(r'android:label="[^"]*"', 'android:label="Imprimir CTC"', xml, count=1)
+xml = re.sub(r'android:label="[^"]*"', 'android:label="CabPrint"', xml, count=1)
 xml = xml.replace('android:launchMode="singleTop"', 'android:launchMode="singleTask"')
 
 filtros = """
@@ -82,5 +82,12 @@ if "setCompileSdk" not in texto:
     "-dontwarn com.brother.**\n",
     encoding="utf-8",
 )
+
+# Icono de la app (logo opción 5).
+import shutil
+for d in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
+    destino = app / f"src/main/res/mipmap-{d}"
+    destino.mkdir(parents=True, exist_ok=True)
+    shutil.copy(f"tool/icono/ic_launcher-{d}.png", destino / "ic_launcher.png")
 
 print(xml)
