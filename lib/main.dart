@@ -15,6 +15,7 @@ import 'estilo.dart';
 import 'impresoras.dart';
 import 'paginas.dart';
 import 'prueba.dart';
+import 'vincular.dart';
 
 void main() => runApp(const CabPrintApp());
 
@@ -106,8 +107,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
             (jsonDecode(guardadas) as Map).cast<String, Object?>());
       } catch (_) {}
     }
-    _ultimoNombre = prefs.getString(_claveUltimoNombre);
-    _ultimoRuta = await _buscarUltimo();
+    // Reimprimir solo aparece después de imprimir algo en esta sesión:
+    // la copia de una sesión anterior se borra.
+    await _borrarUltimo();
     if (mounted) setState(() {});
 
     _subCompartir = ReceiveSharingIntent.instance.getMediaStream().listen(
@@ -153,8 +155,9 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
         await _servicio.comprobar(imp);
         if (mounted) setState(() {});
       }
-    } catch (e) {
-      _avisar(Trabajo.error, 'No se pudo buscar impresoras: $e');
+    } catch (_) {
+      _avisar(Trabajo.error,
+          'No se pudieron buscar las impresoras. Comprueba que el Bluetooth del móvil está activado y pulsa recargar.');
     } finally {
       if (mounted) {
         setState(() {
@@ -201,10 +204,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     return d;
   }
 
-  Future<String?> _buscarUltimo() async {
-    final d = await _carpetaUltimo();
-    final archivos = d.listSync().whereType<File>().toList();
-    return archivos.isEmpty ? null : archivos.first.path;
+  Future<void> _borrarUltimo() async {
+    try {
+      final d = await _carpetaUltimo();
+      for (final f in d.listSync()) {
+        await f.delete();
+      }
+    } catch (_) {}
   }
 
   /// Guarda una copia del documento; sustituye a la anterior.
@@ -229,11 +235,18 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
   // --- Imprimir ---
 
   Future<void> _elegirArchivo() async {
-    final res = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
-    );
-    final ruta = res?.files.single.path;
+    String? ruta;
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+      );
+      ruta = res?.files.single.path;
+    } catch (_) {
+      _avisar(Trabajo.error,
+          'No se pudo abrir el documento. Prueba a abrirlo desde su app y pulsa Compartir → CabPrint.');
+      return;
+    }
     if (ruta != null) await _imprimirDocumento(ruta);
   }
 
@@ -264,7 +277,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
       _avisar(Trabajo.error, 'Primero empareja y elige una impresora.');
       return;
     }
-    final ruta = await crearTicketPrueba(imp.nombre);
+    String ruta;
+    try {
+      ruta = await crearTicketPrueba(imp.nombre);
+    } catch (_) {
+      _avisar(Trabajo.error, 'No se pudo preparar el ticket de prueba. Vuelve a intentarlo.');
+      return;
+    }
     await _imprimir(ruta, Opciones(), esPrueba: true);
   }
 
@@ -300,11 +319,12 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
       } else {
         _avisar(Trabajo.error, imp.detalle);
       }
-    } catch (e) {
+    } catch (_) {
       imp
         ..luz = Luz.roja
         ..detalle = 'Sin conexión';
-      _avisar(Trabajo.error, 'Error al imprimir: $e');
+      _avisar(Trabajo.error,
+          'No se pudo conectar con la impresora. Comprueba que está encendida y que ningún otro móvil está conectado a ella.');
     } finally {
       if (mounted) setState(() => _ocupado = false);
     }
@@ -325,6 +345,17 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     }
   }
 
+  Future<void> _abrirVincular() async {
+    final vinculada = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => const PantallaVincular()),
+    );
+    if (vinculada == true) {
+      _ultimaComprobacion = DateTime(2000);
+      await _actualizar();
+    }
+  }
+
   void _abrir(Widget pagina) {
     Navigator.pop(context); // cierra el menú
     Navigator.push(context, MaterialPageRoute(builder: (_) => pagina));
@@ -337,7 +368,8 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     final libre = !_ocupado && _actual != null;
     return Scaffold(
       appBar: AppBar(
-        title: const LogoLinea(alto: 32),
+        toolbarHeight: 78,
+        title: const LogoBloques(escala: 0.42),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh, size: 28),
@@ -360,18 +392,34 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
                   const SizedBox(height: 10),
                   if (_impresoras.isEmpty)
                     Bloque(
-                      child: Row(
+                      sombra: 4,
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          const Icon(Icons.bluetooth_disabled, size: 28),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Text(
-                              _buscando
-                                  ? 'Buscando impresoras…'
-                                  : 'No hay impresoras emparejadas. Emparéjala en Ajustes → Bluetooth y pulsa ⟳.',
-                              style: const TextStyle(fontSize: 16),
-                            ),
+                          Row(
+                            children: [
+                              const Icon(Icons.bluetooth_disabled, size: 26),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  _buscando
+                                      ? 'Buscando impresoras…'
+                                      : 'Aún no hay ninguna impresora vinculada.',
+                                  style: const TextStyle(
+                                      fontSize: 16, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
                           ),
+                          if (!_buscando) ...[
+                            const SizedBox(height: 14),
+                            Boton(
+                              texto: 'VINCULAR IMPRESORA',
+                              icono: Icons.bluetooth_searching,
+                              onTap: _ocupado ? null : _abrirVincular,
+                            ),
+                          ],
                         ],
                       ),
                     )
@@ -386,10 +434,10 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
                       const SizedBox(height: 14),
                     ],
                   const SizedBox(height: 10),
+                  Text('NÚMERO DE COPIAS', style: estiloTitular(14)),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
-                      Text('COPIAS', style: estiloTitular(14)),
-                      const SizedBox(width: 16),
                       for (final n in [1, 2]) ...[
                         Opcion(
                           texto: '$n',
@@ -430,14 +478,14 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
                     principal: true,
                     onTap: libre ? _elegirArchivo : null,
                   ),
-                  const SizedBox(height: 14),
-                  Boton(
-                    texto: _ultimoNombre == null || _ultimoRuta == null
-                        ? 'REIMPRIMIR EL ÚLTIMO'
-                        : 'REIMPRIMIR: $_ultimoNombre',
-                    icono: Icons.replay,
-                    onTap: libre && _ultimoRuta != null ? _reimprimir : null,
-                  ),
+                  if (_ultimoRuta != null) ...[
+                    const SizedBox(height: 14),
+                    Boton(
+                      texto: 'REIMPRIMIR: ${_ultimoNombre ?? 'último'}',
+                      icono: Icons.replay,
+                      onTap: libre ? _reimprimir : null,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -467,6 +515,10 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
               ),
             ),
             Container(height: 3, color: tinta),
+            opcion(Icons.bluetooth_searching, 'Vincular una impresora', () {
+              Navigator.pop(context);
+              if (!_ocupado) _abrirVincular();
+            }),
             opcion(Icons.receipt_long, 'Imprimir ticket de prueba', () {
               Navigator.pop(context);
               if (!_ocupado) _imprimirPrueba();

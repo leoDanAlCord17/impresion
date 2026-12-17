@@ -32,13 +32,36 @@ jobs:
       - name: Dependencias
         run: flutter pub get
 
+      - name: Preparar la firma
+        env:
+          CABPRINT_CLAVE: ${{ secrets.CABPRINT_CLAVE }}
+        run: |
+          if [ -z "$CABPRINT_CLAVE" ]; then
+            echo "::warning::Falta el secreto CABPRINT_CLAVE: se compila para comprobar, pero no se publica."
+            exit 0
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in firma/cabprint.jks.enc -out "$RUNNER_TEMP/cabprint.jks" -pass env:CABPRINT_CLAVE
+          echo "CABPRINT_KEYSTORE=$RUNNER_TEMP/cabprint.jks" >> "$GITHUB_ENV"
+
       - name: Compilar APK
+        env:
+          CABPRINT_CLAVE: ${{ secrets.CABPRINT_CLAVE }}
         run: flutter build apk --release
 
       - name: Listar permisos del APK
         run: |
           AAPT=$(ls -d $ANDROID_HOME/build-tools/*/ | sort -V | tail -1)aapt
           $AAPT dump permissions build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Comprobar que el APK está firmado con la clave de CabPrint
+        env:
+          CABPRINT_CLAVE: ${{ secrets.CABPRINT_CLAVE }}
+        run: |
+          if [ -z "$CABPRINT_CLAVE" ]; then
+            echo "::error::Falta el secreto CABPRINT_CLAVE (Settings > Secrets and variables > Actions). No se publica un APK sin la firma de CabPrint."
+            exit 1
+          fi
 
       - name: Renombrar APK
         run: cp build/app/outputs/flutter-apk/app-release.apk cabprint.apk

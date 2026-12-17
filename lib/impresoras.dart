@@ -260,28 +260,42 @@ class ServicioImpresoras {
       ..detalle = texto;
   }
 
+  /// Mensajes para el conductor: nunca se muestran códigos del SDK.
   static (Luz, String) traducir(ErrorCode c) {
-    if (c == ErrorCode.ERROR_NONE) return (Luz.verde, 'En línea');
-    if (c == ErrorCode.ERROR_PAPER_EMPTY) return (Luz.amarilla, 'Sin papel');
-    if (c == ErrorCode.ERROR_COVER_OPEN) return (Luz.amarilla, 'Tapa abierta');
-    if (c == ErrorCode.ERROR_PAPER_JAM) return (Luz.amarilla, 'Papel atascado');
-    if (c == ErrorCode.ERROR_OVERHEAT) {
-      return (Luz.amarilla, 'Demasiado caliente, espera un poco');
+    const a = Luz.amarilla, r = Luz.roja;
+    const mensajes = <String, (Luz, String)>{
+      'ERROR_NONE': (Luz.verde, 'En línea'),
+      'ERROR_PAPER_EMPTY': (a, 'Sin papel. Pon un rollo nuevo.'),
+      'ERROR_FEED_OR_CASSETTE_EMPTY': (a, 'Sin papel. Pon un rollo nuevo.'),
+      'ERROR_COVER_OPEN': (a, 'La tapa está abierta. Ciérrala hasta oír clic.'),
+      'ERROR_PAPER_JAM': (a, 'Papel atascado. Abre la tapa y saca el papel.'),
+      'ERROR_OVERHEAT': (a, 'Está demasiado caliente. Espera unos minutos.'),
+      'ERROR_WRONG_LABEL': (a, 'El papel no es el correcto: usa rollo continuo de 102 mm.'),
+      'ERROR_UNSUPPORTED_MEDIA': (a, 'El papel no es el correcto: usa rollo continuo de 102 mm.'),
+      'ERROR_WRONG_CUSTOM_INFO': (a, 'El papel no es el correcto: usa rollo continuo de 102 mm.'),
+      'ERROR_BATTERY_EMPTY': (a, 'Batería agotada. Conéctala al cable del camión.'),
+      'ERROR_BATTERY_TROUBLE': (a, 'Problema con la batería. Conéctala al cable del camión.'),
+      'ERROR_POWER_CABLE_UNPLUGGING': (a, 'Se desconectó la alimentación. Revisa el cable.'),
+      'ERROR_HIGH_VOLTAGE_ADAPTER': (a, 'Cargador no compatible. Usa el cable del camión o el original de Brother.'),
+      'ERROR_BUSY': (a, 'La impresora está ocupada. Espera unos segundos.'),
+      'ERROR_BUFFER_FULL': (a, 'La impresora está ocupada. Espera unos segundos.'),
+      'ERROR_CANCEL': (a, 'Impresión cancelada.'),
+      'ERROR_FILE_NOT_FOUND': (a, 'No se encontró el documento. Vuelve a elegirlo.'),
+      'ERROR_FILE_NOT_SUPPORTED': (a, 'Este archivo no se puede imprimir. Usa un PDF o una foto.'),
+      'ERROR_SET_OVER_MARGIN': (a, 'El documento no cabe en el papel. Prueba "Ajustar al papel" en el botón +.'),
+      'ERROR_MINIMUM_LENGTH_LIMIT': (a, 'El documento es demasiado pequeño para imprimirse.'),
+      'ERROR_OUT_OF_MEMORY': (a, 'El documento es demasiado grande. Prueba a imprimir menos páginas (botón +).'),
+      'ERROR_NOT_SAME_MODEL': (r, 'Esta impresora no es del modelo esperado. Vuelve a vincularla.'),
+      'ERROR_NOT_MATCH_ADDRESS': (r, 'No se encuentra la impresora. Vuelve a vincularla.'),
+      'ERROR_NO_ADDRESS': (r, 'No se encuentra la impresora. Vuelve a vincularla.'),
+    };
+    final m = mensajes[c.getName()];
+    if (m != null) return m;
+    if (_esConexion(c) || c.getName().contains('SOCKET') ||
+        c.getName().contains('STREAM')) {
+      return (r, 'Sin conexión. ¿Está encendida? ¿Hay otro móvil conectado a ella?');
     }
-    if (c == ErrorCode.ERROR_WRONG_LABEL) {
-      return (Luz.amarilla, 'Papel incorrecto (debe ser continuo de 102 mm)');
-    }
-    if (c == ErrorCode.ERROR_BATTERY_EMPTY ||
-        c == ErrorCode.ERROR_BATTERY_TROUBLE) {
-      return (Luz.amarilla, 'Batería agotada o con fallo');
-    }
-    if (_esConexion(c)) {
-      return (
-        Luz.roja,
-        'Sin conexión. ¿Está encendida? ¿Hay otro móvil conectado?'
-      );
-    }
-    return (Luz.roja, 'Error: ${c.getName()}');
+    return (r, 'No se pudo imprimir. Apaga y enciende la impresora y vuelve a intentarlo.');
   }
 }
 

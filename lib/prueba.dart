@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 /// como PNG temporal. Sirve para saber en segundos si fallan la impresora
 /// y el papel, o el documento.
 Future<String> crearTicketPrueba(String impresora) async {
-  const w = 800.0, h = 640.0;
+  const w = 800.0, h = 700.0;
   final rec = ui.PictureRecorder();
   final c = Canvas(rec);
   final negro = Paint()..color = Colors.black;
@@ -26,20 +26,30 @@ Future<String> crearTicketPrueba(String impresora) async {
     return y + tp.height;
   }
 
-  // Logo
-  c.drawRect(const Rect.fromLTWH(30, 30, 200, 80), negro);
-  texto('CAB', 42, 52, familia: 'ArchivoBlack', color: Colors.white, x: 46);
-  c.drawRect(
-    const Rect.fromLTWH(232, 32, 250, 76),
+  // Logo (el mismo de la app): CAB en bloque negro y PRINT como ticket.
+  c.drawRect(const Rect.fromLTWH(30, 24, 170, 70), negro);
+  texto('CAB', 30, 46, familia: 'ArchivoBlack', color: Colors.white, x: 44);
+  final ticket = Path()
+    ..moveTo(48, 94)
+    ..lineTo(250, 94)
+    ..lineTo(250, 168);
+  const dientes = 14;
+  for (var i = 1; i <= dientes; i++) {
+    ticket.lineTo(250 - i * (202 / dientes), i.isOdd ? 158 : 168);
+  }
+  ticket.close();
+  c.drawPath(
+    ticket,
     Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 5,
+      ..strokeWidth = 4
+      ..strokeJoin = StrokeJoin.miter,
   );
-  texto('PRINT', 42, 52, familia: 'ArchivoBlack', x: 250);
+  texto('PRINT', 100, 38, familia: 'ArchivoBlack', x: 62);
 
   final ahora = DateTime.now();
   String dos(int n) => n.toString().padLeft(2, '0');
-  var y = texto('TICKET DE PRUEBA', 140, 46, familia: 'ArchivoBlack');
+  var y = texto('TICKET DE PRUEBA', 192, 46, familia: 'ArchivoBlack');
   y = texto('Impresora: $impresora', y + 12, 30);
   y = texto(
     'Fecha: ${dos(ahora.day)}/${dos(ahora.month)}/${ahora.year}  ${dos(ahora.hour)}:${dos(ahora.minute)}',

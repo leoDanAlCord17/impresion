@@ -22,8 +22,10 @@ permisos = """
 # sin Internet nada puede salir del móvil.
 quitar = """
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
+    <!-- Solo Android 11 o anterior: Android exige ubicación para buscar
+         dispositivos Bluetooth cercanos (vincular una impresora). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="30" tools:node="replace" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
 """
 if "BLUETOOTH_CONNECT" not in xml:
@@ -92,5 +94,30 @@ for d in ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]:
     destino = app / f"src/main/res/mipmap-{d}"
     destino.mkdir(parents=True, exist_ok=True)
     shutil.copy(f"tool/icono/ic_launcher-{d}.png", destino / "ic_launcher.png")
+
+# Código nativo para buscar y vincular impresoras desde la app.
+kt = next((app / "src/main/kotlin").rglob("MainActivity.kt"))
+kt.write_text(pathlib.Path("tool/android/MainActivity.kt").read_text(encoding="utf-8"), encoding="utf-8")
+
+# Firma fija: misma clave en todas las versiones, para actualizar sin desinstalar.
+kts = gradle.read_text(encoding="utf-8")
+if 'create("cabprint")' not in kts:
+    kts = kts.replace("    buildTypes {", """    signingConfigs {
+        create("cabprint") {
+            storeFile = file(System.getenv("CABPRINT_KEYSTORE") ?: "cabprint.jks")
+            storePassword = System.getenv("CABPRINT_CLAVE")
+            keyAlias = "cabprint"
+            keyPassword = System.getenv("CABPRINT_CLAVE")
+        }
+    }
+
+    buildTypes {""", 1)
+    # Sin la clave (secreto sin configurar) compila igual, pero el workflow
+    # no publica ese APK.
+    kts = kts.replace('signingConfig = signingConfigs.getByName("debug")',
+                      'signingConfig = if (System.getenv("CABPRINT_CLAVE").isNullOrEmpty()) '
+                      'signingConfigs.getByName("debug") else signingConfigs.getByName("cabprint")')
+    assert 'getByName("cabprint")' in kts, "No se pudo configurar la firma"
+    gradle.write_text(kts, encoding="utf-8")
 
 print(xml)

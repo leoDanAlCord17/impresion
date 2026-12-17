@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'estilo.dart';
 
-const versionApp = '0.4.0';
+const versionApp = '0.5.0';
 const urlCodigo = 'github.com/leoDanAlCord17/impresion';
 
 /// Página de texto sencilla: título + bloques (encabezado, párrafo).
@@ -48,7 +48,7 @@ const paginaInstrucciones = PaginaTexto(
   bloques: [
     (
       '1. Empareja la impresora (solo una vez)',
-      'Enciende la impresora y activa su Bluetooth. Ve a Ajustes del móvil → Bluetooth y emparéjala. Saldrá como "RJ-4030_…" o "RJ-4230B_…". Si pide PIN, prueba 0000.'
+      'Enciende la impresora y activa su Bluetooth. En la app pulsa "Vincular impresora" (o menú ☰ → Vincular una impresora) y toca la tuya: sus 4 últimos números deben coincidir con la etiqueta de la impresora. Android te pedirá confirmar; si pide PIN, prueba 0000.'
     ),
     (
       '2. Elige la impresora',
@@ -56,11 +56,11 @@ const paginaInstrucciones = PaginaTexto(
     ),
     (
       '3. Imprime',
-      'Abre el PDF del albarán → Compartir → CabPrint. Se imprime solo. También puedes pulsar "Elegir PDF e imprimir". Elige 1 o 2 copias antes de imprimir, o pulsa + para más opciones (más copias, páginas, orientación, márgenes, densidad).'
+      'Abre el PDF del albarán → Compartir → CabPrint. Se imprime solo. También puedes pulsar "Elegir PDF e imprimir". Elige el número de copias antes de imprimir, o pulsa + para más opciones (más copias, páginas, orientación, márgenes, densidad).'
     ),
     (
       'Reimprimir',
-      'Si el ticket sale roto o necesitas otra copia, pulsa "Reimprimir". Vuelve a imprimir el último documento sin buscarlo.'
+      'Después de imprimir aparece el botón "Reimprimir": vuelve a imprimir el último documento sin buscarlo, si el ticket sale roto o necesitas otra copia.'
     ),
     (
       'Qué significa cada luz',
@@ -101,11 +101,11 @@ const paginaPrivacidad = PaginaTexto(
     ),
     (
       'Qué guarda en el móvil',
-      '• La impresora elegida y el número de copias.\n• Una copia del último documento impreso, para poder reimprimirlo. Se sustituye con cada impresión nueva.\n\nTodo se borra al desinstalar la app.'
+      '• La impresora elegida y las opciones de impresión.\n• Una copia del último documento impreso, solo para poder reimprimirlo. Se borra la próxima vez que abres la app.\n\nTodo se borra al desinstalar la app.'
     ),
     (
       'Permisos que usa',
-      '"Dispositivos cercanos" (Bluetooth), para hablar con la impresora. En móviles con Android antiguo también puede pedir acceso a archivos, solo para que elijas el PDF.'
+      '"Dispositivos cercanos" (Bluetooth), para buscar y hablar con la impresora.\n\nEn móviles con Android 11 o anterior, Android también exige el permiso de ubicación para buscar impresoras cercanas. La app no usa ni guarda tu ubicación. En esos móviles también puede pedir acceso a archivos, solo para que elijas el PDF.'
     ),
     (
       'Código libre',
