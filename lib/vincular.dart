@@ -13,9 +13,11 @@ class _Encontrada {
   bool emparejada;
 
   /// "RJ-4030_1234" → "1234": lo que el conductor compara con la etiqueta.
+  /// Algunas se llaman "RJ-40303517" (sin guion bajo): últimos 4 caracteres.
   String get digitos {
     final i = nombre.lastIndexOf('_');
-    return i >= 0 ? nombre.substring(i + 1) : nombre;
+    if (i >= 0) return nombre.substring(i + 1);
+    return nombre.length > 4 ? nombre.substring(nombre.length - 4) : nombre;
   }
 }
 
@@ -80,10 +82,16 @@ class _PantallaVincularState extends State<PantallaVincular> {
       final res = await _canal
           .invokeListMethod<Map>('buscar', {'segundos': 12}) ??
           const [];
-      _lista = [
-        for (final m in res)
-          _Encontrada('${m['nombre']}', '${m['mac']}', m['emparejada'] == true),
-      ];
+      // Una sola tarjeta por impresora (mismo nombre), prefiriendo la ya vinculada.
+      final porNombre = <String, _Encontrada>{};
+      for (final m in res) {
+        final e = _Encontrada('${m['nombre']}', '${m['mac']}', m['emparejada'] == true);
+        final previa = porNombre[e.nombre];
+        if (previa == null || (!previa.emparejada && e.emparejada)) {
+          porNombre[e.nombre] = e;
+        }
+      }
+      _lista = porNombre.values.toList();
       _buscado = true;
       if (_lista.isEmpty) {
         _avisar(
@@ -224,13 +232,20 @@ class _PantallaVincularState extends State<PantallaVincular> {
                 ),
               ],
               const SizedBox(height: 24),
-              if (_algunaVinculada)
+              if (_algunaVinculada) ...[
                 Boton(
                   texto: 'LISTO',
                   icono: Icons.check,
                   principal: true,
                   onTap: () => Navigator.pop(context, true),
-                )
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Impresora vinculada. Pulsa LISTO para volver y empezar a imprimir.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ]
               else
                 Boton(
                   texto: _buscado ? 'BUSCAR OTRA VEZ' : 'BUSCAR',

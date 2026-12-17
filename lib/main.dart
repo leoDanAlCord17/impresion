@@ -180,11 +180,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
   }
 
   void _cambiarCopias(int n) {
+    _olvidarUltimo();
     setState(() => _opciones.copias = n);
     _guardarOpciones();
   }
 
   Future<void> _abrirAjustes() async {
+    _olvidarUltimo();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -202,6 +204,17 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     final d = Directory('${(await getApplicationSupportDirectory()).path}/ultimo');
     if (!await d.exists()) await d.create(recursive: true);
     return d;
+  }
+
+  /// Quita el botón Reimprimir (y su copia) cuando el usuario hace otra cosa,
+  /// para que no dude entre reimprimir o imprimir algo nuevo.
+  void _olvidarUltimo() {
+    if (_ultimoRuta == null) return;
+    setState(() {
+      _ultimoRuta = null;
+      _ultimoNombre = null;
+    });
+    _borrarUltimo();
   }
 
   Future<void> _borrarUltimo() async {
@@ -272,6 +285,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
   }
 
   Future<void> _imprimirPrueba() async {
+    _olvidarUltimo();
     final imp = _actual;
     if (imp == null) {
       _avisar(Trabajo.error, 'Primero empareja y elige una impresora.');
@@ -346,6 +360,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
   }
 
   Future<void> _abrirVincular() async {
+    _olvidarUltimo();
     final vinculada = await Navigator.push<bool>(
       context,
       MaterialPageRoute(builder: (_) => const PantallaVincular()),
@@ -374,7 +389,12 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
           IconButton(
             icon: const Icon(Icons.refresh, size: 28),
             tooltip: 'Comprobar impresoras',
-            onPressed: _ocupado ? null : _actualizar,
+            onPressed: _ocupado
+                ? null
+                : () {
+                    _olvidarUltimo();
+                    _actualizar();
+                  },
           ),
           const SizedBox(width: 8),
         ],
@@ -429,7 +449,12 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
                       _TarjetaImpresora(
                         imp: imp,
                         elegida: imp.mac == _elegida,
-                        onTap: _ocupado ? null : () => _elegir(imp),
+                        onTap: _ocupado
+                            ? null
+                            : () {
+                                _olvidarUltimo();
+                                _elegir(imp);
+                              },
                       ),
                       const SizedBox(height: 14),
                     ],

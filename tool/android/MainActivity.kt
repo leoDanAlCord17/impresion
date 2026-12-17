@@ -72,6 +72,10 @@ class MainActivity : FlutterActivity() {
                 val nombre = try { d.name } catch (e: SecurityException) { null }
                     ?: i.getStringExtra(BluetoothDevice.EXTRA_NAME) ?: return
                 if (modelos.none { nombre.startsWith(it) }) return
+                // La RJ-4230B anuncia dos direcciones: Bluetooth clásico y
+                // Bluetooth Low Energy. Solo sirve la clásica para imprimir.
+                val tipo = try { d.type } catch (e: SecurityException) { BluetoothDevice.DEVICE_TYPE_UNKNOWN }
+                if (tipo == BluetoothDevice.DEVICE_TYPE_LE) return
                 val emparejada = try { d.bondState == BluetoothDevice.BOND_BONDED } catch (e: SecurityException) { false }
                 encontrados[d.address] = mapOf("nombre" to nombre, "mac" to d.address, "emparejada" to emparejada)
             }

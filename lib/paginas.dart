@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'estilo.dart';
 
-const versionApp = '0.5.0';
+const versionApp = '0.5.1';
 const urlCodigo = 'github.com/leoDanAlCord17/impresion';
 
 /// Página de texto sencilla: título + bloques (encabezado, párrafo).
@@ -60,7 +60,7 @@ const paginaInstrucciones = PaginaTexto(
     ),
     (
       'Reimprimir',
-      'Después de imprimir aparece el botón "Reimprimir": vuelve a imprimir el último documento sin buscarlo, si el ticket sale roto o necesitas otra copia.'
+      'Después de imprimir aparece el botón "Reimprimir": vuelve a imprimir el último documento sin buscarlo, si el ticket sale roto o necesitas otra copia. Si cambias de impresora, de copias o de opciones, el botón desaparece.'
     ),
     (
       'Qué significa cada luz',
