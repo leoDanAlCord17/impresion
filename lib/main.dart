@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:another_brother/printer_info.dart' show ErrorCode;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -316,14 +315,13 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     setState(() => _ocupado = true);
     _avisar(Trabajo.imprimiendo, 'Conectando con ${imp.nombre}…');
     try {
-      final codigo = await _servicio.imprimir(
+      final error = await _servicio.imprimir(
         imp,
         ruta,
         o,
         (texto) => _avisar(Trabajo.imprimiendo, texto),
       );
-      _servicio.aplicar(imp, codigo);
-      if (codigo == ErrorCode.ERROR_NONE) {
+      if (error == null) {
         _avisar(
           Trabajo.ok,
           esPrueba
@@ -331,7 +329,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
               : 'Impreso correctamente.',
         );
       } else {
-        _avisar(Trabajo.error, imp.detalle);
+        _avisar(Trabajo.error, error);
       }
     } catch (_) {
       imp

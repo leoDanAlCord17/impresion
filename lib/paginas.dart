@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'estilo.dart';
 
-const versionApp = '0.5.1';
+const versionApp = '0.6.0';
 const urlCodigo = 'github.com/leoDanAlCord17/impresion';
 
 /// Página de texto sencilla: título + bloques (encabezado, párrafo).
@@ -56,7 +56,7 @@ const paginaInstrucciones = PaginaTexto(
     ),
     (
       '3. Imprime',
-      'Abre el PDF del albarán → Compartir → CabPrint. Se imprime solo. También puedes pulsar "Elegir PDF e imprimir". Elige el número de copias antes de imprimir, o pulsa + para más opciones (más copias, páginas, orientación, márgenes, densidad).'
+      'Abre el PDF del albarán → Compartir → CabPrint. Se imprime solo. También puedes pulsar "Elegir PDF e imprimir". Elige el número de copias antes de imprimir, o pulsa + para más opciones (más copias, páginas, orientación, márgenes, oscuridad).'
     ),
     (
       'Reimprimir',
@@ -109,7 +109,7 @@ const paginaPrivacidad = PaginaTexto(
     ),
     (
       'Código libre',
-      'Proyecto de código abierto con licencia MIT: cualquiera puede revisar, copiar o mejorar el código en $urlCodigo.\n\nUsa el SDK oficial de impresión de Brother (propiedad de Brother Industries) a través de la librería another_brother (licencia BSD).'
+      'Proyecto de código abierto con licencia MIT: cualquiera puede revisar, copiar o mejorar el código en $urlCodigo.\n\nTodo el código es propio: imprime enviando a la impresora los comandos que Brother documenta para estos modelos, sin incluir ninguna librería de Brother. Brother y RJ son marcas de Brother Industries, Ltd.; CabPrint no está afiliada a Brother.'
     ),
   ],
 );

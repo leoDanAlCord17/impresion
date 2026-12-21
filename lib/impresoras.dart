@@ -2,11 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:another_brother/custom_paper.dart';
-import 'package:another_brother/printer_info.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
-import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart' as pdfx;
 
 /// Luz del semáforo de cada impresora.
@@ -32,7 +30,7 @@ class Opciones {
   bool horizontal = false;
   bool ajustarAncho = true; // false = tamaño real
   bool recortarMargenes = true;
-  int densidad = 5; // -5 (más claro) a +5 (más oscuro)
+  int densidad = 0; // -5 (más claro) a +5 (más oscuro)
 
   /// Lo que se recuerda entre usos (el rango de páginas no: es de cada vez).
   Map<String, Object> aMapa() => {
@@ -40,7 +38,7 @@ class Opciones {
         'horizontal': horizontal,
         'ajustarAncho': ajustarAncho,
         'recortarMargenes': recortarMargenes,
-        'densidad': densidad,
+        'oscuridad': densidad,
       };
 
   static Opciones deMapa(Map<String, Object?> m) => Opciones()
@@ -48,7 +46,7 @@ class Opciones {
     ..horizontal = (m['horizontal'] as bool?) ?? false
     ..ajustarAncho = (m['ajustarAncho'] as bool?) ?? true
     ..recortarMargenes = (m['recortarMargenes'] as bool?) ?? true
-    ..densidad = (m['densidad'] as int?) ?? 5;
+    ..densidad = (m['oscuridad'] as int?) ?? 0;
 
   /// Resumen corto de lo que no está por defecto, para mostrarlo en pantalla.
   String resumen() {
@@ -58,176 +56,169 @@ class Opciones {
       if (horizontal) 'Horizontal',
       if (!ajustarAncho) 'Tamaño real',
       if (!recortarMargenes) 'Con márgenes',
-      if (densidad != 5) 'Densidad ${densidad > 0 ? '+' : ''}$densidad',
+      if (densidad != 0) 'Oscuridad ${densidad > 0 ? '+' : ''}$densidad',
     ];
     return partes.join(' · ');
   }
 }
 
-/// Habla con las impresoras Brother RJ por Bluetooth (SDK oficial de Brother).
+/// Habla con las impresoras Brother RJ por Bluetooth con código propio:
+/// los comandos "raster" que Brother documenta para estos modelos.
+/// No usa ninguna librería de Brother.
 class ServicioImpresoras {
-  /// Brother nombra el Bluetooth "RJ-4030_1234", "RJ-4230B_5893", etc.
-  static const _modelos = ['RJ-4030', 'RJ-4230B'];
+  static const _canal = MethodChannel('cabprint/bluetooth');
 
-  /// Ancho al que se renderiza cada página del PDF antes de recortarla.
+  /// Ancho al que se renderiza cada página del PDF.
   static const _anchoRender = 1700.0;
 
-  /// Impresoras RJ compatibles emparejadas en Ajustes → Bluetooth.
+  /// Impresoras RJ compatibles ya vinculadas al móvil.
   Future<List<ImpresoraRJ>> buscarEmparejadas() async {
-    final printer = Printer();
-    await printer.setPrinterInfo(PrinterInfo()
-      ..printerModel = Model.RJ_4030
-      ..port = Port.BLUETOOTH);
-    final lista = await printer.getBluetoothPrinters(_modelos);
-    return [for (final p in lista) ImpresoraRJ(p.modelName, p.macAddress)];
+    final l = await _canal.invokeListMethod<Map>('emparejadas') ?? [];
+    return [for (final m in l) ImpresoraRJ('${m['nombre']}', '${m['mac']}')];
   }
-
-  PrinterInfo _info(ImpresoraRJ imp, [Opciones? o]) => PrinterInfo()
-    ..printerModel = imp.es4230 ? Model.RJ_4230B : Model.RJ_4030
-    ..port = Port.BLUETOOTH
-    ..macAddress = imp.mac
-    ..printMode = (o?.ajustarAncho ?? true) ? PrintMode.FIT_TO_PAGE : PrintMode.ORIGINAL
-    ..orientation = (o?.horizontal ?? false) ? Orientation.LANDSCAPE : Orientation.PORTRAIT
-    ..isAutoCut = false
-    ..numberOfCopies = 1
-    ..rjDensity = o?.densidad ?? 5
-    // Rollo continuo de 102 mm (4").
-    ..binCustomPaper =
-        imp.es4230 ? BinPaper_RJ4230.RD_W4in : BinPaper_RJ4030.RD_W4in;
 
   /// Pregunta a la impresora cómo está y actualiza su luz y su batería.
   Future<void> comprobar(ImpresoraRJ imp) async {
     imp
       ..luz = Luz.comprobando
       ..detalle = 'Comprobando…';
-    try {
-      final printer = Printer();
-      await printer.setPrinterInfo(_info(imp));
-      var estado = await printer
-          .getPrinterStatus()
-          .timeout(const Duration(seconds: 20));
-      if (_esConexion(estado.errorCode)) {
-        // Bluetooth a veces falla al primer intento: uno más.
+    Uint8List? st;
+    for (var intento = 0; intento < 2 && st == null; intento++) {
+      try {
+        st = await _canal.invokeMethod<Uint8List>('estado', {'mac': imp.mac});
+      } on PlatformException catch (e) {
+        if (intento == 1) {
+          _poner(imp, e.code == 'timeout'
+              ? (Luz.roja, 'No responde')
+              : (Luz.roja, 'Sin conexión'));
+          return;
+        }
         await Future.delayed(const Duration(seconds: 2));
-        estado = await printer
-            .getPrinterStatus()
-            .timeout(const Duration(seconds: 20));
       }
-      _leerBateria(imp, estado);
-      aplicar(imp, estado.errorCode);
-      if (imp.luz == Luz.verde && (imp.bateria ?? 100) <= 20) {
-        imp
-          ..luz = Luz.amarilla
-          ..detalle = 'Batería baja';
-      }
-    } on TimeoutException {
+    }
+    _leerEstado(imp, st!);
+    if (imp.luz == Luz.verde && (imp.bateria ?? 100) <= 20) {
       imp
-        ..luz = Luz.roja
-        ..detalle = 'No responde';
-    } catch (_) {
-      imp
-        ..luz = Luz.roja
-        ..detalle = 'Sin conexión';
+        ..luz = Luz.amarilla
+        ..detalle = 'Batería baja';
     }
   }
 
-  void _leerBateria(ImpresoraRJ imp, PrinterStatus s) {
-    final max = s.maxOfBatteryResidualQuantityLevel;
-    final actual = s.batteryResidualQuantityLevel;
-    imp.bateria = (max > 0 && actual >= 0 && actual <= max)
-        ? (actual * 100 / max).round()
-        : null;
+  void _poner(ImpresoraRJ imp, (Luz, String) r) => imp
+    ..luz = r.$1
+    ..detalle = r.$2;
+
+  /// Lee la respuesta de 32 bytes del comando de estado. Devuelve el mensaje
+  /// de error para el conductor, o null si está bien.
+  String? _leerEstado(ImpresoraRJ imp, Uint8List b) {
+    if (b.length < 32) {
+      _poner(imp, (Luz.roja, 'No responde'));
+      return 'La impresora no responde. Apágala y enciéndela y vuelve a intentarlo.';
+    }
+    const niveles = {0: 100, 1: 50, 2: 20, 3: 5};
+    imp.bateria = niveles[b[6]];
+    final e1 = b[8], e2 = b[9];
+    const a = Luz.amarilla;
+    final (Luz, String)? r = switch (true) {
+      _ when e1 & 0x03 != 0 || e2 & 0x01 != 0 =>
+        (a, 'Sin papel. Pon un rollo nuevo.'),
+      _ when e2 & 0x10 != 0 => (a, 'La tapa está abierta. Ciérrala hasta oír clic.'),
+      _ when e2 & 0x40 != 0 =>
+        (a, 'El papel no avanza. Abre la tapa y colócalo bien.'),
+      _ when e2 & 0x20 != 0 => (a, 'Está demasiado caliente. Espera unos minutos.'),
+      _ when e1 & 0x08 != 0 =>
+        (a, 'Batería agotada. Conéctala al cable del camión.'),
+      _ when e1 & 0x10 != 0 || e2 & 0x02 != 0 =>
+        (a, 'La impresora está ocupada. Espera unos segundos.'),
+      _ when e1 & 0x20 != 0 => (Luz.roja, 'La impresora se está apagando.'),
+      _ when e2 & 0x84 != 0 => (Luz.roja,
+          'Error de la impresora. Apágala y enciéndela y vuelve a intentarlo.'),
+      _ => null,
+    };
+    if (r != null) {
+      _poner(imp, r);
+      return r.$2;
+    }
+    if (b[11] == 0x4B) {
+      const m = 'La impresora está configurada para etiquetas. En la impresora: '
+          'Configuración → Tipo de papel → Rollo continuo (o Detec. autom.).';
+      _poner(imp, (a, 'Configurada para etiquetas'));
+      return m;
+    }
+    _poner(imp, (Luz.verde, 'En línea'));
+    return null;
   }
 
-  /// Imprime un PDF o una imagen según [o], con un reintento si falla la
-  /// conexión. Por defecto los PDF se imprimen sin los márgenes blancos.
-  Future<ErrorCode> imprimir(
+  /// Imprime un PDF o una imagen según [o]. Devuelve null si salió bien, o el
+  /// mensaje para el conductor si no.
+  Future<String?> imprimir(
     ImpresoraRJ imp,
     String ruta,
     Opciones o,
     void Function(String) progreso,
   ) async {
-    final copias = o.copias;
-    final printer = Printer();
-    await printer.setPrinterInfo(_info(imp, o));
+    progreso('Preparando documento…');
+    final List<Uint8List> paginas;
+    try {
+      paginas = ruta.toLowerCase().endsWith('.pdf')
+          ? await _renderizarPdf(ruta, o)
+          : [await File(ruta).readAsBytes()];
+    } catch (_) {
+      return 'No se pudo leer el documento. Prueba a abrirlo de nuevo y compartirlo con CabPrint.';
+    }
+    if (paginas.isEmpty) {
+      return 'El documento está en blanco o no tiene esas páginas.';
+    }
+    final trabajo = await compute(crearTrabajo, (
+      paginas: paginas,
+      copias: o.copias,
+      horizontal: o.horizontal,
+      ajustar: o.ajustarAncho,
+      recortar: o.recortarMargenes,
+      umbral: 165 + o.densidad * 12,
+    ));
+    if (trabajo == null) return 'El documento está en blanco.';
 
-    // Prepara las páginas: imágenes recortadas, o el PDF tal cual si falla.
-    List<String>? imagenes;
-    final esPdf = ruta.toLowerCase().endsWith('.pdf');
-    if (esPdf) {
-      progreso('Preparando documento…');
+    final total = paginas.length * o.copias;
+    progreso(total > 1 ? 'Imprimiendo $total páginas…' : 'Imprimiendo…');
+    for (var intento = 0; intento < 2; intento++) {
       try {
-        imagenes = o.recortarMargenes
-            ? await _paginasRecortadas(ruta, o.desde, o.hasta)
-            : null;
-      } catch (_) {
-        imagenes = null; // se imprime el PDF sin recortar
-      }
-    } else {
-      imagenes = [ruta];
-    }
-
-    final lista = imagenes;
-    // Páginas a imprimir: las imágenes ya vienen filtradas por el rango.
-    var primera = 1;
-    int ultima;
-    if (lista != null) {
-      ultima = lista.length;
-    } else {
-      final total = await printer.getPdfFilePages(ruta);
-      primera = (o.desde ?? 1).clamp(1, total < 1 ? 1 : total);
-      ultima = (o.hasta ?? total).clamp(primera, total < 1 ? 1 : total);
-      if (total <= 0) ultima = 0;
-    }
-    final totalPaginas = ultima - primera + 1;
-    if (totalPaginas <= 0) return ErrorCode.ERROR_WRONG_LABEL;
-
-    for (var c = 1; c <= copias; c++) {
-      for (var p = primera; p <= ultima; p++) {
-        final copiaTxt = copias > 1 ? ' (copia $c de $copias)' : '';
-        progreso(totalPaginas > 1
-            ? 'Imprimiendo página ${p - primera + 1} de $totalPaginas$copiaTxt…'
-            : 'Imprimiendo$copiaTxt…');
-        final codigo = await _conReintento(() => lista != null
-            ? printer.printFile(lista[p - 1])
-            : printer.printPdfFile(ruta, p));
-        if (codigo != ErrorCode.ERROR_NONE) return codigo;
+        final r = await _canal.invokeMapMethod<String, Object?>(
+            'imprimir', {'mac': imp.mac, 'datos': trabajo});
+        final antes = r?['antes'] as Uint8List?;
+        if (antes != null) {
+          final error = _leerEstado(imp, antes);
+          if (error != null) return error; // no se envió nada
+        }
+        final fin = r?['fin'] as Uint8List?;
+        if (fin != null && fin.length >= 32 && fin[18] == 0x02) {
+          return _leerEstado(imp, fin) ??
+              'No se pudo imprimir. Apaga y enciende la impresora y vuelve a intentarlo.';
+        }
+        _poner(imp, (Luz.verde, 'En línea'));
+        return null;
+      } on PlatformException catch (e) {
+        if (e.code == 'enviado') {
+          _poner(imp, (Luz.roja, 'Sin conexión'));
+          return 'Se cortó la conexión mientras imprimía. Revisa el papel y vuelve a intentarlo.';
+        }
+        if (intento == 0) {
+          progreso('Reintentando la conexión…');
+          await Future.delayed(const Duration(seconds: 2));
+        }
       }
     }
-    return ErrorCode.ERROR_NONE;
+    _poner(imp, (Luz.roja, 'Sin conexión'));
+    return 'Sin conexión. ¿Está encendida? ¿Hay otro móvil conectado a ella?';
   }
 
-  Future<ErrorCode> _conReintento(Future<PrinterStatus> Function() f) async {
-    ErrorCode codigo;
-    try {
-      codigo = (await f()).errorCode;
-    } catch (_) {
-      codigo = ErrorCode.ERROR_COMMUNICATION_ERROR;
-    }
-    if (!_esConexion(codigo)) return codigo;
-    await Future.delayed(const Duration(seconds: 2));
-    try {
-      return (await f()).errorCode;
-    } catch (_) {
-      return ErrorCode.ERROR_COMMUNICATION_ERROR;
-    }
-  }
-
-  static bool _esConexion(ErrorCode c) =>
-      c == ErrorCode.ERROR_COMMUNICATION_ERROR ||
-      c == ErrorCode.ERROR_BROTHER_PRINTER_NOT_FOUND;
-
-  /// Convierte cada página del PDF en imagen y le quita los márgenes blancos,
-  /// para que al ajustarla a 102 mm el texto salga lo más grande posible.
-  /// Las páginas en blanco se saltan.
-  Future<List<String>> _paginasRecortadas(
-      String ruta, int? desde, int? hasta) async {
-    final tmp = await getTemporaryDirectory();
+  /// Convierte cada página del rango del PDF en imagen PNG.
+  Future<List<Uint8List>> _renderizarPdf(String ruta, Opciones o) async {
     final doc = await pdfx.PdfDocument.openFile(ruta);
-    final salida = <String>[];
+    final salida = <Uint8List>[];
     try {
-      final ini = (desde ?? 1).clamp(1, doc.pagesCount);
-      final fin = (hasta ?? doc.pagesCount).clamp(ini, doc.pagesCount);
+      final ini = (o.desde ?? 1).clamp(1, doc.pagesCount);
+      final fin = (o.hasta ?? doc.pagesCount).clamp(ini, doc.pagesCount);
       for (var i = ini; i <= fin; i++) {
         final pagina = await doc.getPage(i);
         final escala = _anchoRender / pagina.width;
@@ -238,77 +229,129 @@ class ServicioImpresoras {
           backgroundColor: '#FFFFFF',
         );
         await pagina.close();
-        if (render == null) throw Exception('No se pudo leer la página $i');
-        final recortada = await compute(recortarMargenes, render.bytes);
-        if (recortada == null) continue; // página en blanco
-        final f = File('${tmp.path}/cabprint_pagina_$i.png');
-        await f.writeAsBytes(recortada, flush: true);
-        salida.add(f.path);
+        if (render != null) salida.add(render.bytes);
       }
     } finally {
       await doc.close();
     }
-    if (salida.isEmpty) throw Exception('PDF sin contenido');
     return salida;
-  }
-
-  /// Traduce el resultado a luz + texto corto.
-  void aplicar(ImpresoraRJ imp, ErrorCode c) {
-    final (luz, texto) = traducir(c);
-    imp
-      ..luz = luz
-      ..detalle = texto;
-  }
-
-  /// Mensajes para el conductor: nunca se muestran códigos del SDK.
-  static (Luz, String) traducir(ErrorCode c) {
-    const a = Luz.amarilla, r = Luz.roja;
-    const mensajes = <String, (Luz, String)>{
-      'ERROR_NONE': (Luz.verde, 'En línea'),
-      'ERROR_PAPER_EMPTY': (a, 'Sin papel. Pon un rollo nuevo.'),
-      'ERROR_FEED_OR_CASSETTE_EMPTY': (a, 'Sin papel. Pon un rollo nuevo.'),
-      'ERROR_COVER_OPEN': (a, 'La tapa está abierta. Ciérrala hasta oír clic.'),
-      'ERROR_PAPER_JAM': (a, 'Papel atascado. Abre la tapa y saca el papel.'),
-      'ERROR_OVERHEAT': (a, 'Está demasiado caliente. Espera unos minutos.'),
-      'ERROR_WRONG_LABEL': (a, 'El papel no es el correcto: usa rollo continuo de 102 mm.'),
-      'ERROR_UNSUPPORTED_MEDIA': (a, 'El papel no es el correcto: usa rollo continuo de 102 mm.'),
-      'ERROR_WRONG_CUSTOM_INFO': (a, 'El papel no es el correcto: usa rollo continuo de 102 mm.'),
-      'ERROR_BATTERY_EMPTY': (a, 'Batería agotada. Conéctala al cable del camión.'),
-      'ERROR_BATTERY_TROUBLE': (a, 'Problema con la batería. Conéctala al cable del camión.'),
-      'ERROR_POWER_CABLE_UNPLUGGING': (a, 'Se desconectó la alimentación. Revisa el cable.'),
-      'ERROR_HIGH_VOLTAGE_ADAPTER': (a, 'Cargador no compatible. Usa el cable del camión o el original de Brother.'),
-      'ERROR_BUSY': (a, 'La impresora está ocupada. Espera unos segundos.'),
-      'ERROR_BUFFER_FULL': (a, 'La impresora está ocupada. Espera unos segundos.'),
-      'ERROR_CANCEL': (a, 'Impresión cancelada.'),
-      'ERROR_FILE_NOT_FOUND': (a, 'No se encontró el documento. Vuelve a elegirlo.'),
-      'ERROR_FILE_NOT_SUPPORTED': (a, 'Este archivo no se puede imprimir. Usa un PDF o una foto.'),
-      'ERROR_SET_OVER_MARGIN': (a, 'El documento no cabe en el papel. Prueba "Ajustar al papel" en el botón +.'),
-      'ERROR_MINIMUM_LENGTH_LIMIT': (a, 'El documento es demasiado pequeño para imprimirse.'),
-      'ERROR_OUT_OF_MEMORY': (a, 'El documento es demasiado grande. Prueba a imprimir menos páginas (botón +).'),
-      'ERROR_NOT_SAME_MODEL': (r, 'Esta impresora no es del modelo esperado. Vuelve a vincularla.'),
-      'ERROR_NOT_MATCH_ADDRESS': (r, 'No se encuentra la impresora. Vuelve a vincularla.'),
-      'ERROR_NO_ADDRESS': (r, 'No se encuentra la impresora. Vuelve a vincularla.'),
-    };
-    final m = mensajes[c.getName()];
-    if (m != null) return m;
-    if (_esConexion(c) || c.getName().contains('SOCKET') ||
-        c.getName().contains('STREAM')) {
-      return (r, 'Sin conexión. ¿Está encendida? ¿Hay otro móvil conectado a ella?');
-    }
-    return (r, 'No se pudo imprimir. Apaga y enciende la impresora y vuelve a intentarlo.');
   }
 }
 
-/// Quita los bordes blancos de una imagen PNG. Devuelve null si está en blanco.
-/// Se ejecuta en segundo plano (compute) para no congelar la pantalla.
-Uint8List? recortarMargenes(Uint8List png) {
-  final im = img.decodePng(png);
-  if (im == null) return png;
+/// Puntos del cabezal (RJ-4030 y RJ-4230B): 832, de los que 788 imprimen en
+/// rollo de 102 mm, con 22 de margen a cada lado.
+const _pines = 832, _util = 788, _margen = 22, _bytesLinea = _pines ~/ 8;
+
+typedef DatosTrabajo = ({
+  List<Uint8List> paginas,
+  int copias,
+  bool horizontal,
+  bool ajustar,
+  bool recortar,
+  int umbral,
+});
+
+/// Crea los bytes que entiende la impresora (modo raster). Se ejecuta en
+/// segundo plano. Devuelve null si todas las páginas están en blanco.
+Uint8List? crearTrabajo(DatosTrabajo d) {
+  final lineas = <List<Uint8List?>>[];
+  for (final png in d.paginas) {
+    var im = img.decodeImage(png);
+    if (im == null) continue;
+    if (d.recortar) {
+      final r = _recorte(im);
+      if (r == null) continue; // página en blanco
+      im = r;
+    }
+    if (d.horizontal) im = img.copyRotate(im, angle: 90);
+    if (d.ajustar || im.width > _util) {
+      im = img.copyResize(im,
+          width: _util, interpolation: img.Interpolation.average);
+    }
+    final x0 = _margen + (_util - im.width) ~/ 2;
+    final pag = <Uint8List?>[];
+    for (var y = 0; y < im.height; y++) {
+      final linea = Uint8List(_bytesLinea);
+      var vacia = true;
+      for (var x = 0; x < im.width; x++) {
+        final p = im.getPixel(x, y);
+        final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b) *
+                (p.a / p.maxChannelValue) +
+            255 * (1 - p.a / p.maxChannelValue);
+        if (lum < d.umbral) {
+          final pin = x0 + x;
+          linea[pin >> 3] |= 0x80 >> (pin & 7);
+          vacia = false;
+        }
+      }
+      pag.add(vacia ? null : linea);
+    }
+    lineas.add(pag);
+  }
+  if (lineas.isEmpty) return null;
+
+  final b = BytesBuilder();
+  final todas = [for (var c = 0; c < d.copias; c++) ...lineas];
+  for (var i = 0; i < todas.length; i++) {
+    final pag = todas[i];
+    final n = pag.length;
+    b.add([0x1B, 0x69, 0x61, 0x01]); // modo raster
+    b.add([
+      0x1B, 0x69, 0x7A, // información de impresión
+      0x86, 0x0A, 0x66, 0x00, // rollo continuo de 102 mm
+      n & 0xFF, (n >> 8) & 0xFF, (n >> 16) & 0xFF, (n >> 24) & 0xFF,
+      i == 0 ? 0 : 1, 0,
+    ]);
+    b.add([0x1B, 0x69, 0x64, 0x18, 0x00]); // avance final: 3 mm
+    b.add([0x4D, 0x02]); // compresión TIFF
+    for (final l in pag) {
+      if (l == null) {
+        b.addByte(0x5A); // línea en blanco
+      } else {
+        final c = _packBits(l);
+        b.add([0x67, 0x00, c.length]);
+        b.add(c);
+      }
+    }
+    b.addByte(i == todas.length - 1 ? 0x1A : 0x0C);
+  }
+  return b.toBytes();
+}
+
+/// Compresión TIFF (PackBits) de una línea.
+Uint8List _packBits(Uint8List d) {
+  final o = BytesBuilder();
+  var i = 0;
+  while (i < d.length) {
+    var j = i + 1;
+    while (j < d.length && d[j] == d[i] && j - i < 128) {
+      j++;
+    }
+    if (j - i >= 2) {
+      o.add([257 - (j - i), d[i]]);
+      i = j;
+    } else {
+      var k = i + 1;
+      while (k < d.length && k - i < 128 &&
+          !(k + 1 < d.length && d[k] == d[k + 1])) {
+        k++;
+      }
+      o.addByte(k - i - 1);
+      o.add(d.sublist(i, k));
+      i = k;
+    }
+  }
+  return o.toBytes();
+}
+
+/// Quita los bordes blancos. Devuelve null si la imagen está en blanco.
+img.Image? _recorte(img.Image im) {
   const umbral = 200; // más oscuro que esto cuenta como contenido
   var minX = im.width, minY = im.height, maxX = -1, maxY = -1;
   for (var y = 0; y < im.height; y += 2) {
     for (var x = 0; x < im.width; x += 2) {
       final p = im.getPixel(x, y);
+      if (p.a < p.maxChannelValue / 2) continue;
       final lum = 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
       if (lum < umbral) {
         if (x < minX) minX = x;
@@ -318,13 +361,11 @@ Uint8List? recortarMargenes(Uint8List png) {
       }
     }
   }
-  if (maxX < 0) return null; // página en blanco
+  if (maxX < 0) return null;
   const margen = 16;
   final x0 = (minX - margen).clamp(0, im.width - 1);
   final y0 = (minY - margen).clamp(0, im.height - 1);
   final x1 = (maxX + margen).clamp(0, im.width - 1);
   final y1 = (maxY + margen).clamp(0, im.height - 1);
-  final recorte = img.copyCrop(im,
-      x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1);
-  return Uint8List.fromList(img.encodePng(recorte, level: 1));
+  return img.copyCrop(im, x: x0, y: y0, width: x1 - x0 + 1, height: y1 - y0 + 1);
 }

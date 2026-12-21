@@ -235,7 +235,7 @@ class _HojaAjustesState extends State<HojaAjustes> {
                 ),
               ]),
               Text(
-                'DENSIDAD: ${o.densidad > 0 ? '+' : ''}${o.densidad}',
+                'OSCURIDAD: ${o.densidad > 0 ? '+' : ''}${o.densidad}',
                 style: estiloTitular(14),
               ),
               Slider(

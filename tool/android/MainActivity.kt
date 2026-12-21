@@ -14,6 +14,10 @@ import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.bluetooth.BluetoothSocket
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.Executors
 
 /**
  * Busca impresoras Brother RJ cercanas y las vincula sin salir de la app.
@@ -31,6 +35,11 @@ class MainActivity : FlutterActivity() {
                     "sdk" -> result.success(Build.VERSION.SDK_INT)
                     "buscar" -> buscar(call.argument<Int>("segundos") ?: 12, result)
                     "vincular" -> vincular(call.argument<String>("mac") ?: "", result)
+                    "emparejadas" -> emparejadas(result)
+                    "estado" -> enHilo(result) { estado(call.argument<String>("mac") ?: "") }
+                    "imprimir" -> enHilo(result) {
+                        imprimir(call.argument<String>("mac") ?: "", call.argument<ByteArray>("datos") ?: ByteArray(0))
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -140,6 +149,143 @@ class MainActivity : FlutterActivity() {
             }, 90_000L)
         } catch (e: SecurityException) {
             result.error("sin_permiso", null, null)
+        }
+    }
+
+    // ---------- Impresión propia (comandos raster de Brother) ----------
+
+    private val hilo = Executors.newSingleThreadExecutor()
+    private val spp = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    private class Fallo(val codigo: String) : Exception(codigo)
+
+    private fun enHilo(result: MethodChannel.Result, f: () -> Any?) {
+        hilo.execute {
+            try {
+                val r = f()
+                handler.post { result.success(r) }
+            } catch (e: Fallo) {
+                handler.post { result.error(e.codigo, null, null) }
+            } catch (e: SecurityException) {
+                handler.post { result.error("sin_permiso", null, null) }
+            } catch (e: Exception) {
+                handler.post { result.error("conexion", e.message, null) }
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun emparejadas(result: MethodChannel.Result) {
+        val a = adaptador()
+        if (a == null || !a.isEnabled) {
+            result.success(ArrayList<Map<String, String>>()); return
+        }
+        try {
+            val lista = a.bondedDevices.filter { d ->
+                val n = d.name ?: ""
+                modelos.any { n.startsWith(it) } && d.type != BluetoothDevice.DEVICE_TYPE_LE
+            }.map { mapOf("nombre" to (it.name ?: ""), "mac" to it.address) }
+            result.success(ArrayList(lista))
+        } catch (e: SecurityException) {
+            result.error("sin_permiso", null, null)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun conectar(mac: String): BluetoothSocket {
+        val a = adaptador() ?: throw Fallo("sin_bluetooth")
+        if (!a.isEnabled) throw Fallo("bluetooth_apagado")
+        val d = try { a.getRemoteDevice(mac) } catch (e: IllegalArgumentException) { throw Fallo("direccion") }
+        runCatching { a.cancelDiscovery() }
+        val s = d.createRfcommSocketToServiceRecord(spp)
+        try {
+            s.connect()
+            return s
+        } catch (e: IOException) {
+            runCatching { s.close() }
+        }
+        val s2 = d.createInsecureRfcommSocketToServiceRecord(spp)
+        try {
+            s2.connect()
+        } catch (e: IOException) {
+            runCatching { s2.close() }
+            throw Fallo("conexion")
+        }
+        return s2
+    }
+
+    /** Lee respuestas de estado (32 bytes, empiezan por 80 20 42) hasta [hasta] o el tiempo. */
+    private fun leerEstados(s: BluetoothSocket, ms: Long, hasta: (ByteArray) -> Boolean): ByteArray? {
+        val ent = s.inputStream
+        val buf = java.io.ByteArrayOutputStream()
+        val fin = System.currentTimeMillis() + ms
+        var ultimo: ByteArray? = null
+        while (System.currentTimeMillis() < fin) {
+            if (ent.available() > 0) {
+                val b = ByteArray(ent.available())
+                val n = ent.read(b)
+                if (n > 0) buf.write(b, 0, n)
+                var datos = buf.toByteArray()
+                var i = 0
+                while (datos.size - i >= 32) {
+                    if (datos[i] == 0x80.toByte() && datos[i + 1] == 0x20.toByte() && datos[i + 2] == 0x42.toByte()) {
+                        val p = datos.copyOfRange(i, i + 32)
+                        ultimo = p
+                        i += 32
+                        if (hasta(p)) return p
+                    } else i++
+                }
+                buf.reset(); buf.write(datos, i, datos.size - i)
+            } else Thread.sleep(40)
+        }
+        return ultimo
+    }
+
+    private fun preparar(s: BluetoothSocket): ByteArray? {
+        val sal = s.outputStream
+        sal.write(ByteArray(350)) // invalidar
+        sal.write(byteArrayOf(0x1B, 0x40)) // inicializar
+        sal.write(byteArrayOf(0x1B, 0x69, 0x53)) // pedir estado
+        sal.flush()
+        return leerEstados(s, 6000) { true }
+    }
+
+    private fun estado(mac: String): ByteArray {
+        val s = conectar(mac)
+        try {
+            return preparar(s) ?: throw Fallo("timeout")
+        } finally {
+            runCatching { s.close() }
+        }
+    }
+
+    private fun imprimir(mac: String, datos: ByteArray): Map<String, Any?> {
+        val s = conectar(mac)
+        try {
+            val antes = preparar(s) ?: throw Fallo("timeout")
+            if (antes[8].toInt() != 0 || antes[9].toInt() != 0 || antes[11] == 0x4B.toByte()) {
+                return mapOf("antes" to antes)
+            }
+            try {
+                val sal = s.outputStream
+                var i = 0
+                while (i < datos.size) {
+                    val n = minOf(4096, datos.size - i)
+                    sal.write(datos, i, n)
+                    i += n
+                }
+                sal.flush()
+            } catch (e: IOException) {
+                throw Fallo("enviado")
+            }
+            // Espera "impresión terminada" (01) o "error" (02), hasta 2 minutos.
+            val fin = try {
+                leerEstados(s, 120_000) { it[18] == 0x01.toByte() || it[18] == 0x02.toByte() }
+            } catch (e: IOException) { null }
+            // Si la impresora no avisa, se da tiempo a que termine antes de cortar.
+            if (fin == null) Thread.sleep(3000)
+            return mapOf("antes" to null, "fin" to fin)
+        } finally {
+            runCatching { s.close() }
         }
     }
 }
