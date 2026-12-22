@@ -9,7 +9,7 @@ import 'package:image/image.dart' as img;
 import 'package:pdfx/pdfx.dart' as pdfx;
 
 /// Luz del semáforo de cada impresora.
-enum Luz { comprobando, verde, amarilla, roja }
+enum Luz { sinComprobar, comprobando, verde, amarilla, roja }
 
 class ImpresoraRJ {
   ImpresoraRJ(this.nombre, this.mac);

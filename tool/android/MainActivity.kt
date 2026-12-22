@@ -29,6 +29,15 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        abrir = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cabprint/abrir").also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "inicial") {
+                    val r = archivoDe(intent)
+                    intent = Intent() // que no se imprima otra vez al volver
+                    result.success(r)
+                } else result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cabprint/bluetooth")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -286,6 +295,31 @@ class MainActivity : FlutterActivity() {
             return mapOf("antes" to null, "fin" to fin)
         } finally {
             runCatching { s.close() }
+        }
+    }
+
+    // ---------- "Abrir con…" (ACTION_VIEW) ----------
+
+    private var abrir: MethodChannel? = null
+
+    override fun onNewIntent(nuevo: Intent) {
+        super.onNewIntent(nuevo)
+        val ruta = archivoDe(nuevo) ?: return
+        abrir?.invokeMethod("abrir", ruta)
+    }
+
+    /** Copia el PDF que otra app pide abrir a la caché y devuelve su ruta. */
+    private fun archivoDe(i: Intent?): String? {
+        if (i?.action != Intent.ACTION_VIEW) return null
+        val uri = i.data ?: return null
+        return try {
+            val f = java.io.File(cacheDir, "abierto_${System.currentTimeMillis()}.pdf")
+            contentResolver.openInputStream(uri)?.use { ent ->
+                f.outputStream().use { ent.copyTo(it) }
+            } ?: return null
+            f.absolutePath
+        } catch (e: Exception) {
+            null
         }
     }
 }

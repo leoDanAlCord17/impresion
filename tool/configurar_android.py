@@ -47,6 +47,18 @@ filtros = """
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+            <!-- "Abrir con…": así CabPrint aparece en apps que abren el PDF
+                 directamente (y se puede marcar "Siempre"). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" android:mimeType="application/pdf" />
+            </intent-filter>
         </activity>"""
 if "android.intent.action.SEND" not in xml:
     xml = xml.replace("</activity>", filtros, 1)

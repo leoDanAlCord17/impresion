@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
@@ -113,18 +114,44 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
 
     _subCompartir = ReceiveSharingIntent.instance.getMediaStream().listen(
       (archivos) {
-        if (archivos.isNotEmpty) _imprimirDocumento(archivos.first.path);
+        final f = _soloArchivos(archivos);
+        if (f != null) _imprimirDocumento(f);
       },
       onError: (_) {},
     );
 
+    // "Abrir con… CabPrint" desde otra app.
+    _canalAbrir.setMethodCallHandler((c) async {
+      if (c.method == 'abrir' && c.arguments is String) {
+        _imprimirDocumento(c.arguments as String);
+      }
+    });
+
     await _actualizar();
 
     final iniciales = await ReceiveSharingIntent.instance.getInitialMedia();
-    if (iniciales.isNotEmpty) {
-      await _imprimirDocumento(iniciales.first.path);
-      ReceiveSharingIntent.instance.reset();
+    final f = _soloArchivos(iniciales);
+    ReceiveSharingIntent.instance.reset();
+    if (f != null) {
+      await _imprimirDocumento(f);
+    } else {
+      try {
+        final ruta = await _canalAbrir.invokeMethod<String>('inicial');
+        if (ruta != null) await _imprimirDocumento(ruta);
+      } catch (_) {}
     }
+  }
+
+  static const _canalAbrir = MethodChannel('cabprint/abrir');
+
+  /// Solo archivos (PDF o imagen), no enlaces ni texto.
+  String? _soloArchivos(List<SharedMediaFile> l) {
+    for (final a in l) {
+      if (a.type == SharedMediaType.file || a.type == SharedMediaType.image) {
+        if (!a.path.startsWith('content:')) return a.path;
+      }
+    }
+    return null;
   }
 
   Future<bool> _permisos() async {
@@ -148,10 +175,23 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
     });
     try {
       final lista = await _servicio.buscarEmparejadas();
-      setState(() => _impresoras = lista);
-      if (lista.isNotEmpty && _actual == null) await _elegir(lista.first);
+      if (lista.isNotEmpty && !lista.any((i) => i.mac == _elegida)) {
+        await _elegir(lista.first);
+      }
+      // La elegida arriba. Solo se comprueba esa: con muchas vinculadas,
+      // comprobarlas todas tarda demasiado. Las demás se comprueban al tocarlas.
+      lista.sort((a, b) => (b.mac == _elegida ? 1 : 0) - (a.mac == _elegida ? 1 : 0));
       for (final imp in lista) {
-        await _servicio.comprobar(imp);
+        if (imp.mac != _elegida) {
+          imp
+            ..luz = Luz.sinComprobar
+            ..detalle = 'Toca para usar esta';
+        }
+      }
+      setState(() => _impresoras = lista);
+      final actual = _actual;
+      if (actual != null) {
+        await _servicio.comprobar(actual);
         if (mounted) setState(() {});
       }
     } catch (_) {
@@ -164,6 +204,22 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
           _ocupado = false;
         });
       }
+    }
+  }
+
+  Future<void> _elegirYComprobar(ImpresoraRJ imp) async {
+    final anterior = _actual;
+    await _elegir(imp);
+    if (anterior != null && anterior != imp) {
+      anterior
+        ..luz = Luz.sinComprobar
+        ..detalle = 'Toca para usar esta';
+    }
+    setState(() => _ocupado = true);
+    try {
+      await _servicio.comprobar(imp);
+    } finally {
+      if (mounted) setState(() => _ocupado = false);
     }
   }
 
@@ -451,7 +507,7 @@ class _PantallaPrincipalState extends State<PantallaPrincipal>
                             ? null
                             : () {
                                 _olvidarUltimo();
-                                _elegir(imp);
+                                _elegirYComprobar(imp);
                               },
                       ),
                       const SizedBox(height: 14),
@@ -629,6 +685,7 @@ class _Semaforo extends StatelessWidget {
     final color = switch (luz) {
       Luz.verde => verde,
       Luz.amarilla => ambar,
+      Luz.sinComprobar => fondo,
       _ => rojo,
     };
     return Container(
