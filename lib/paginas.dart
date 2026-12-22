@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'estilo.dart';
 
-const versionApp = '0.6.1';
+const versionApp = '0.6.2';
 const urlCodigo = 'github.com/leoDanAlCord17/impresion';
 
 /// Página de texto sencilla: título + bloques (encabezado, párrafo).

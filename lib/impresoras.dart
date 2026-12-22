@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -240,6 +241,17 @@ class ServicioImpresoras {
 
 /// Puntos del cabezal (RJ-4030 y RJ-4230B): 832, de los que 788 imprimen en
 /// rollo de 102 mm, con 22 de margen a cada lado.
+const _bayer = [
+  [0, 32, 8, 40, 2, 34, 10, 42],
+  [48, 16, 56, 24, 50, 18, 58, 26],
+  [12, 44, 4, 36, 14, 46, 6, 38],
+  [60, 28, 52, 20, 62, 30, 54, 22],
+  [3, 35, 11, 43, 1, 33, 9, 41],
+  [51, 19, 59, 27, 49, 17, 57, 25],
+  [15, 47, 7, 39, 13, 45, 5, 37],
+  [63, 31, 55, 23, 61, 29, 53, 21],
+];
+
 const _pines = 832, _util = 788, _margen = 22, _bytesLinea = _pines ~/ 8;
 
 typedef DatosTrabajo = ({
@@ -270,35 +282,28 @@ Uint8List? crearTrabajo(DatosTrabajo d) {
     }
     final x0 = _margen + (_util - im.width) ~/ 2;
     final w = im.width, h = im.height;
-    // Gris 0..255 con un poco de contraste: lo casi blanco queda blanco y lo
-    // casi negro queda negro (texto nítido); los grises intermedios (fotos)
-    // se reparten en puntos (Floyd–Steinberg) para que se vean los detalles.
-    final lo = 35 + d.umbral, hi = 225 + d.umbral;
-    final g = Int16List(w * h);
-    for (var y = 0; y < h; y++) {
-      for (var x = 0; x < w; x++) {
-        final p = im.getPixel(x, y);
-        final al = p.a / p.maxChannelValue;
-        final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b) * al + 255 * (1 - al);
-        g[y * w + x] = ((lum - lo) * 255 / (hi - lo)).round().clamp(0, 255);
-      }
+    // Igual que el SDK de Brother (modo por defecto PATTERNDITHER): tramado
+    // ordenado con una matriz de Bayer 8×8. Da una trama regular y limpia,
+    // sin los "gusanos" de la difusión de error, y aguanta mejor que el punto
+    // térmico engorde. Lo casi blanco y lo casi negro quedan puros (texto
+    // nítido) y se aclaran un poco los medios tonos para compensar ese engorde.
+    final lo = 30 + d.umbral, hi = 230 + d.umbral;
+    final lut = Uint8List(256);
+    for (var v = 0; v < 256; v++) {
+      final t = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
+      lut[v] = (255 * math.pow(t, 0.8)).round();
     }
     final pag = <Uint8List?>[];
     for (var y = 0; y < h; y++) {
       final linea = Uint8List(_bytesLinea);
       var vacia = true;
+      final fila = _bayer[y & 7];
       for (var x = 0; x < w; x++) {
-        final i = y * w + x;
-        final viejo = g[i];
-        final negro = viejo < 128;
-        final err = viejo - (negro ? 0 : 255);
-        if (x + 1 < w) g[i + 1] += err * 7 ~/ 16;
-        if (y + 1 < h) {
-          if (x > 0) g[i + w - 1] += err * 3 ~/ 16;
-          g[i + w] += err * 5 ~/ 16;
-          if (x + 1 < w) g[i + w + 1] += err ~/ 16;
-        }
-        if (negro) {
+        final p = im.getPixel(x, y);
+        final al = p.a / p.maxChannelValue;
+        final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b) * al + 255 * (1 - al);
+        final gris = lut[lum.round().clamp(0, 255)];
+        if (gris < fila[x & 7] * 4 + 2) {
           // El primer pin del cabezal está a la derecha: se invierte el orden
           // para que no salga en espejo.
           final pin = _pines - 1 - (x0 + x);
