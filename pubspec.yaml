@@ -1,7 +1,7 @@
 name: impresion_ctc
 description: "CabPrint: imprimir albaranes desde el móvil en impresoras Brother RJ-4030 y RJ-4230B por Bluetooth."
 publish_to: 'none'
-version: 0.6.0+8
+version: 0.6.1+9
 
 environment:
   sdk: ">=3.0.0 <4.0.0"

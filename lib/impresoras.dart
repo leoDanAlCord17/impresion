@@ -175,7 +175,7 @@ class ServicioImpresoras {
       horizontal: o.horizontal,
       ajustar: o.ajustarAncho,
       recortar: o.recortarMargenes,
-      umbral: 165 + o.densidad * 12,
+      umbral: -o.densidad * 8,
     ));
     if (trabajo == null) return 'El documento está en blanco.';
 
@@ -248,7 +248,7 @@ typedef DatosTrabajo = ({
   bool horizontal,
   bool ajustar,
   bool recortar,
-  int umbral,
+  int umbral, // desplazamiento de oscuridad
 });
 
 /// Crea los bytes que entiende la impresora (modo raster). Se ejecuta en
@@ -269,17 +269,39 @@ Uint8List? crearTrabajo(DatosTrabajo d) {
           width: _util, interpolation: img.Interpolation.average);
     }
     final x0 = _margen + (_util - im.width) ~/ 2;
+    final w = im.width, h = im.height;
+    // Gris 0..255 con un poco de contraste: lo casi blanco queda blanco y lo
+    // casi negro queda negro (texto nítido); los grises intermedios (fotos)
+    // se reparten en puntos (Floyd–Steinberg) para que se vean los detalles.
+    final lo = 35 + d.umbral, hi = 225 + d.umbral;
+    final g = Int16List(w * h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final p = im.getPixel(x, y);
+        final al = p.a / p.maxChannelValue;
+        final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b) * al + 255 * (1 - al);
+        g[y * w + x] = ((lum - lo) * 255 / (hi - lo)).round().clamp(0, 255);
+      }
+    }
     final pag = <Uint8List?>[];
-    for (var y = 0; y < im.height; y++) {
+    for (var y = 0; y < h; y++) {
       final linea = Uint8List(_bytesLinea);
       var vacia = true;
-      for (var x = 0; x < im.width; x++) {
-        final p = im.getPixel(x, y);
-        final lum = (0.299 * p.r + 0.587 * p.g + 0.114 * p.b) *
-                (p.a / p.maxChannelValue) +
-            255 * (1 - p.a / p.maxChannelValue);
-        if (lum < d.umbral) {
-          final pin = x0 + x;
+      for (var x = 0; x < w; x++) {
+        final i = y * w + x;
+        final viejo = g[i];
+        final negro = viejo < 128;
+        final err = viejo - (negro ? 0 : 255);
+        if (x + 1 < w) g[i + 1] += err * 7 ~/ 16;
+        if (y + 1 < h) {
+          if (x > 0) g[i + w - 1] += err * 3 ~/ 16;
+          g[i + w] += err * 5 ~/ 16;
+          if (x + 1 < w) g[i + w + 1] += err ~/ 16;
+        }
+        if (negro) {
+          // El primer pin del cabezal está a la derecha: se invierte el orden
+          // para que no salga en espejo.
+          final pin = _pines - 1 - (x0 + x);
           linea[pin >> 3] |= 0x80 >> (pin & 7);
           vacia = false;
         }
